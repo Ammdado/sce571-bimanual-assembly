@@ -1,0 +1,17 @@
+# Conda environment for this code: the course's franka-haptics environment (course README, section 1.8).
+# It matches pixi.toml; keep the two in step when you add a package.
+# A TA or teammate who already has franka-haptics needs nothing new. To create it from scratch:
+#   conda env create -f environment.yml
+#   conda activate franka-haptics
+name: franka-haptics
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pybullet=3.25        # conda-forge's version number for PyBullet 3.2.5
+  - numpy=1.26.0
+  - pip:
+      - opencv-python==4.10.0.82
+      - pillow==11.3.0
+      - pygame

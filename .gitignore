@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.pixi/
+pixi.lock
+.env
+.vscode/
