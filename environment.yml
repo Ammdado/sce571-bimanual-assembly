@@ -11,6 +11,7 @@ dependencies:
   - pip
   - pybullet=3.25        # conda-forge's version number for PyBullet 3.2.5
   - numpy=1.26.0
+  - scipy=1.16
   - pip:
       - opencv-python==4.10.0.82
       - pillow==11.3.0

@@ -2,23 +2,34 @@
 
 Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms in PyBullet, a peg-and-socket task, and an operator on a PS5 DualSense (or PS4) controller.
 
-What is here now is a **starting template**: two Frankas on the course table, both under torque control, each holding its pose with a Cartesian impedance controller. With a gamepad, you can move the right hand. The socket, peg, grasps, logger and Lee's controller build on top of it.
+**Current state (work in progress).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints. Each arm runs its own Cartesian impedance controller with gravity compensation, which includes the weight of the held part. The gamepad moves both hands. Next: the scripted insertion (`run_insertion.py`), the logger and metrics, and Lee's controller. See "Known issues" below.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `two_arm_template.py` | The two-arm scene, the controller and the control loop |
+| `run_trial.py` | Runs one trial: builds the scene, runs the control loop, moves the hands from the gamepad, watches the grasps |
+| `run_insertion.py` | Placeholder for the scripted insertion (empty for now) |
+| `scripts/scene.py` | The scene: table, two Pandas at their start poses, the peg and socket, and the grasp constraints |
+| `scripts/robot.py` | Panda indices and torque limits, `read_state()`, `tool_gravity()`, `force_magnitude()` |
+| `scripts/controllers.py` | `impedance_torque()`: the per-arm Cartesian impedance controller and its gains |
+| `scripts/teleop.py` | Gamepad rate mapping and the target clamp |
+| `scripts/helper.py` | `euler2rot()` |
 | `controller_test_ps5.py` | Unchanged copy of the course file: the `F710Controller` gamepad class, plus a test program |
-| `environment.yml` | The conda environment, the same as the course's `franka-haptics` |
+| `two_arm_template.py` | The original single-file version (two arms holding still, no parts). Kept as a reference |
+| `environment.yml` | The conda environment: the course's `franka-haptics` plus scipy |
 
 ## 1. Set up the environment (conda)
 
 You need Miniconda, installed and initialised as in the course README (sections 1.2 and 1.3).
 
-**If you already set up `franka-haptics` from the course README**, there is nothing to install. Go to step 2.
+**If you already have `franka-haptics` from the course README**, you only need to add scipy, which the scene uses:
+```
+conda activate franka-haptics
+conda install -c conda-forge scipy=1.16
+```
 
-**Otherwise**, create it from this repo:
+**If you don't have it yet**, create it from this repo:
 ```
 conda env create -f environment.yml
 conda activate franka-haptics
@@ -27,9 +38,9 @@ If conda says the environment already exists, update it instead: `conda env upda
 
 Check it:
 ```
-python -c "import numpy, pybullet, cv2, PIL, pygame; print('ok, numpy', numpy.__version__)"
+python -c "import numpy, scipy, pybullet, cv2, PIL, pygame; print('ok, numpy', numpy.__version__, 'scipy', scipy.__version__)"
 ```
-It should print `ok, numpy 1.26.0`.
+It should print `ok, numpy 1.26.0 scipy 1.16.x`, with no warning. Use scipy 1.16, not a newer version: scipy 1.17 needs numpy 1.26.4 or newer, and warns about the course's numpy 1.26.0.
 
 **PyBullet version note.** The course README installs PyBullet with `pybullet==3.2.5`. On conda-forge that release is numbered `3.25`, so if the course line fails with "no candidates" or "not found", use:
 ```
@@ -42,21 +53,21 @@ conda install -c conda-forge pybullet=3.25
 git clone https://github.com/Ammdado/sce571-bimanual-assembly.git
 cd sce571-bimanual-assembly
 ```
-The repo is private: ask Ammar for access if the clone fails.
+The repo is private: ask Ammar for access if the clone fails. To get later changes: `git pull`.
 
 ## 3. Run
 
-Always activate the environment first, and run from the repo folder:
+Activate the environment first, and run from the repo folder. The `scripts.` imports only work from there.
 ```
 conda activate franka-haptics
-python two_arm_template.py --gui            # open the window and watch both arms hold their pose
-python two_arm_template.py --gui --pad      # move the right hand with the gamepad
-python two_arm_template.py --seconds 5      # no window; prints how well each arm held
+python run_trial.py --gui            # open the window; both arms hold their part still
+python run_trial.py --gui --pad      # move both hands with the gamepad
+python run_trial.py --seconds 5      # no window; prints how well each arm held
 python controller_test_ps5.py --list        # is the gamepad found?
 python controller_test_ps5.py --duration 10 # print stick and button events for 10 s
 ```
 
-Without a window, a run should end with lines like:
+Without a window, a run should end with:
 ```
 left: hand moved 0.00 mm from start, orientation error 0.00 deg
 right: hand moved 0.00 mm from start, orientation error 0.00 deg
@@ -64,36 +75,44 @@ right: hand moved 0.00 mm from start, orientation error 0.00 deg
 
 **Gamepad mapping** (`--pad`), as seen from behind the robots (the default camera view):
 
-| Input | Right hand moves |
+| Input | Moves |
 |---|---|
-| Left stick up / down | away from you / towards you ($\pm x$) |
-| Left stick left / right | left / right ($\pm y$) |
-| Right stick up / down | up / down ($\pm z$) |
+| Left stick | left hand (socket), in the table plane: up = away ($+x$), right = right ($-y$) |
+| Buttons 11 / 12 (D-pad up / down on a PS4 pad) | left hand up / down |
+| Right stick | right hand (peg), in the table plane, same directions |
+| Buttons 3 / 0 (Triangle / Cross) | right hand up / down |
 
-The stick sets the hand target's *velocity* (up to 0.1 m/s), and the target is never allowed more than 5 cm ahead of the hand, so pushing against an obstacle can't build up a huge force.
+Button numbers can differ between controllers: check yours with `python controller_test_ps5.py --duration 10`. Each input sets the hand target's *velocity* (up to 0.1 m/s), and the target is never allowed more than 5 cm ahead of the hand, so pushing against an obstacle can't build up a huge force.
 
 **In the PyBullet window:** scroll to zoom, Ctrl + left-drag to rotate the view, Ctrl + middle-drag to pan. Left-drag on an arm pulls it with a spring, so you can feel the controller's stiffness.
 
-## 4. How the template works
+## 4. How it works
 
-The file has three numbered sections, each meant to be edited:
+**Scene** (`scripts/scene.py`). The course table (top at $z \approx 0.626$ m) with two Pandas side by side at $y = \pm 0.3$ m. Inverse kinematics puts the hands at $(0.5, \pm 0.2)$ m, 0.5 m above the table, facing each other. The physics and control step is 1/1000 s.
+- **Peg:** 2 × 2 × 10 cm, 0.1 kg, held by the right hand with its centre 4 cm out from the point between the fingertips.
+- **Socket:** a base plate and four 2 mm walls, 0.3 kg, held by the left hand. `CLEARANCE` (2 mm) is the gap on *each* side of the peg, so the total play is 4 mm.
+- **Grasps:** fixed constraints between the hand and the part, with `maxForce` = 10 N. PyBullet applies that cap to each force axis separately (see "Known issues").
 
-1. **SCENE**: `build_scene()` loads the floor, the course table (top at $z \approx 0.626$ m) and two Pandas side by side at $y = \pm 0.3$ m, facing $+x$. `load_panda()` switches each arm to torque control.
-2. **CONTROLLER**: `impedance_torque(state, x_d, R_d)` returns the 7 joint torques:
-   $$\tau = J_v^\top\big(K_p(x_d - x) - D_p v\big) + J_\omega^\top\big(-k_R\,R\,e_R - D_R\,\omega\big) + g(q) - B\dot q, \qquad e_R = \tfrac12\big(R_d^\top R - R^\top R_d\big)^\vee .$$
-   It is a spring and damper on the hand's position and orientation, mapped to the joints by the Jacobian transpose, plus gravity compensation $g(q)$ and a little joint damping $B$. The result is clipped to the Panda's torque limits (87 N m for joints 1 to 4, 12 N m for joints 5 to 7).
-3. **LOOP AND GAMEPAD**: each step (1/240 s) reads both arms' states, updates the right target from the stick, computes and applies the torques, and steps the physics.
+**Controller** (`scripts/controllers.py`). `impedance_torque(state, x_d, R_d, g_tool)` returns the 7 joint torques:
+$$\tau = J_v^\top\big(K_p(x_d - x) - D_p v\big) + J_\omega^\top\big(-k_R\,R\,e_R - D_R\,\omega\big) + g(q) + g_{tool}(q) - B\dot q, \qquad e_R = \tfrac12\big(R_d^\top R - R^\top R_d\big)^\vee .$$
+It's a spring and damper on the hand's position and orientation, mapped to the joints by the Jacobian transpose, plus:
+- gravity compensation for the arm, $g(q)$;
+- gravity compensation for the held part, $g_{tool}(q)$;
+- a little joint damping $B$.
 
-`read_state(robot)` gives everything a controller needs, in the world frame: `q`, `dq` (7 joints), `x`, `R` (hand position and orientation matrix), `J` (6×7 Jacobian, rows $[v; \omega]$), `g` (gravity torques) and `twist` ($[v; \omega]$).
+The result is clipped to the Panda's torque limits (87 N m for joints 1 to 4, 12 N m for joints 5 to 7).
 
-Tests run without the window on 2026-11-03:
+**Held-part weight** (`tool_gravity()` in `scripts/robot.py`). PyBullet's gravity term only knows the arm's own links. The part's weight acts at its centre of mass, a distance $r$ from the hand point, so the code moves the hand's Jacobian there, $J_{v,c} = J_v - [r]_\times J_\omega$, and adds $J_{v,c}^\top(-m\vec g)$. Once a grasp is released, the term drops to zero.
+
+**State** (`read_state(robot)`, world frame): `q`, `dq` (7 joints), `x`, `R` (hand position and orientation matrix), `J` (6×7 Jacobian, rows $[v; \omega]$), `g` (arm gravity torques) and `twist` ($[v; \omega]$).
+
+**Checks run on 2026-11-06** (no window):
 
 | Test | Result |
 |---|---|
-| Hold still | Both hands stay put |
-| Target moved 5 cm forward and 5 cm up | Error 5 mm after 0.5 s, 0.08 mm after 4 s |
-| 20 N push on the hand for 0.1 s | Back within 0.1 mm after 1 s |
-| Gravity compensation removed | Hand sags 139 mm |
+| Hold still for 3 s, holding both parts | Both hands 0.00 mm and 0.00° from start |
+| Same, without the part's weight term | Left sags 7.36 mm ($= 0.3 \cdot 9.81/400$); right sags 2.45 mm and tilts 0.11° (the peg's 4 cm offset) |
+| 30 N push on the peg for 0.2 s | The peg slides up to 363 mm out of the hand, then returns to within 0.02 mm |
 
 ## 5. PyBullet torque-control rules
 
@@ -103,22 +122,29 @@ These cause most "the arm does nothing" or "the arm flies away" bugs:
 2. Recompute and send the torques every step, and call `p.stepSimulation()` yourself; leave real-time simulation off.
 3. The Panda has 9 movable joints (arm 0 to 6, fingers 9 and 10). `calculateInverseDynamics` and `calculateJacobian` want lists of length 9; take the first 7 entries or columns for the arm.
 4. Pass plain lists to PyBullet (`.tolist()` on numpy arrays).
-5. An object fixed to a hand with `p.createConstraint` isn't part of the arm's model, so its weight isn't compensated: the hand sags by about its weight divided by the stiffness.
+5. An object fixed to a hand with `p.createConstraint` isn't part of the arm's model, so its weight needs its own term (`tool_gravity()`).
 
 The PyBullet Quickstart Guide (in the course package, `doc/`) documents every `p.*` function.
 
+## Known issues
+
+- **The grasp slip check misses most slips.** `run_trial.py` removes a grasp when the constraint force goes over 12 N. But PyBullet caps each of the three force components at `maxForce` (10 N), so the force can reach 12 N only when two or more axes are saturated. An overload along one axis, such as the insertion push along the peg, lets the peg slide tens of centimetres with no report. The roadmap's slip flag should come from the hand-to-part pose drift instead. Being fixed.
+- The release message says "Peg slipped!" for the socket too.
+- `run_insertion.py` is still empty.
+
 ## Keeping it runnable for everyone
 
-- Use only the course packages (numpy, pybullet, opencv, pillow, pygame). If you really need another one, add it to `environment.yml` in the same commit and tell the team.
+- Use only the packages in `environment.yml`. If you really need another one, add it there in the same commit and tell the team.
 - Import only from files in this repo. No paths from your own PC.
-- Before you push, run your script in the activated `franka-haptics` environment with plain `python`.
+- Before you push, run your script from the repo folder in the activated `franka-haptics` environment, with plain `python`.
 
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | `conda` is not recognized | Course README, section 10.1 |
+| `ModuleNotFoundError: No module named 'scipy'` | `conda install -c conda-forge scipy=1.16` (section 1) |
+| `ModuleNotFoundError: No module named 'scripts'` or `controller_test_ps5` | Run from the repo folder |
 | `No controllers found`, or `Controller index 0 is not available` with `--pad` | Plug the controller in with a data cable (some cables only charge), then `python controller_test_ps5.py --list` |
 | `numpy.core.multiarray failed to import` or `_ARRAY_API not found` | A different numpy is being picked up. Run `python -c "import numpy; print(numpy.__version__, numpy.__file__)"`. If it isn't 1.26.0 inside the conda environment (for example, it's under `AppData\Roaming\Python`), set `PYTHONNOUSERSITE=1` (PowerShell: `$env:PYTHONNOUSERSITE=1`) and run again |
-| `ModuleNotFoundError: controller_test_ps5` | Run from the repo folder, where `controller_test_ps5.py` is |
-| The arm shakes or explodes after you change gains | The gains are too stiff for the 1/240 s step. Lower them, or shorten the step (`DT`) |
+| The arm shakes or explodes after you change gains | The gains are too stiff for the time step. Lower them, or shorten the step (`DT` in `scripts/scene.py`) |

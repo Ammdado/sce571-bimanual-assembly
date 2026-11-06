@@ -4,3 +4,4 @@ __pycache__/
 pixi.lock
 .env
 .vscode/
+timings_*.json
