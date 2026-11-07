@@ -4,7 +4,7 @@ Each hand holds its start pose; with --pad the gamepad moves both hands' targets
 A grasp is released if its constraint force goes over a threshold.
 
 The trial ends on success (peg at the target depth, scripts/metrics.py), when a grasp is lost, at the
-time limit (--seconds), or with Ctrl+C. Its measures are printed and appended as one row to --log.
+time limit (--seconds), or with Ctrl+C ("stopped"); closing the window logs "ended early". Its measures are printed and appended as one row to --log.
 To reset, start the script again: it rebuilds the same scene and start poses every time.
 
     python run_trial.py --gui            # watch it
@@ -66,7 +66,7 @@ def main():
         p.stepSimulation()
     start = {name: read_state(robot)["x"] for name, robot in robots.items()}
     metrics = TrialMetrics(tools)
-    outcome = "time limit"
+    outcome = "ended early"          # changed below; stays if the window is closed or an error stops the loop
     wall_start = time.time()
 
     pad = None
@@ -110,6 +110,8 @@ def main():
                 break
             if args.gui:
                 time.sleep(DT)                                # roughly real time
+        else:                                                 # the loop ran out without a break
+            outcome = "time limit"
     except KeyboardInterrupt:
         outcome = "stopped"
     finally:

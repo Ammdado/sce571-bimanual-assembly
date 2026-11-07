@@ -19,7 +19,7 @@ Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms 
 | `controller_test_ps5.py` | Unchanged copy of the course file: the `F710Controller` gamepad class, plus a test program |
 | `two_arm_template.py` | The original single-file version (two arms holding still, no parts). Kept as a reference |
 | `environment.yml` | The conda environment: the course's `franka-haptics` plus scipy |
-| `pilot_results.csv` | The Phase 3 pilot trials (10 with the gamepad), one row per trial |
+| `pilot_results.csv` | Pilot trials with the gamepad, one row per trial. The first 10 are the ones in the Phase 3 report; the rest were recorded while filming the video |
 | `reports/` | Submitted reports (Phase 3) |
 
 ## 1. Set up the environment (conda)
@@ -89,7 +89,7 @@ right: hand moved 0.00 mm from start, orientation error 0.00 deg
 
 Button numbers can differ between controllers: check yours with `python controller_test_ps5.py --duration 10`. Each input sets the hand target's *velocity* (up to 0.1 m/s), and the target is never allowed more than 5 cm ahead of the hand, so pushing against an obstacle can't build up a huge force.
 
-**Trials and measures.** Each run builds the same scene, lets both arms settle for 1 s, then starts the clock. It succeeds when the peg tip is inside the hole and at least 30 mm below the rim (`TARGET_DEPTH` in `scripts/metrics.py`) with both grasps attached. It fails when a grasp is released or at the time limit (`--seconds`, default 60). Ctrl+C ends it as "stopped". To reset, run it again. Without `--offset` the peg starts lined up with the hole, so a straight push succeeds; `--offset` is what makes the operator line it up first. The measures (times in simulated seconds) are printed and appended to `--log` (default `pilot_results.csv`; `--log ""` for none). `socket_displacement_mm` includes the operator moving the holding hand, so use `peg_drift_mm` and `socket_drift_mm` to see slip in the grasp.
+**Trials and measures.** Each run builds the same scene, lets both arms settle for 1 s, then starts the clock. It succeeds when the peg tip is inside the hole and at least 30 mm below the rim (`TARGET_DEPTH` in `scripts/metrics.py`) with both grasps attached. It fails when a grasp is released or at the time limit (`--seconds`, default 60). Ctrl+C ends it as "stopped", and closing the window as "ended early". To reset, run it again. Without `--offset` the peg starts lined up with the hole, so a straight push succeeds; `--offset` is what makes the operator line it up first. The measures (times in simulated seconds) are printed and appended to `--log` (default `pilot_results.csv`; `--log ""` for none). `socket_displacement_mm` includes the operator moving the holding hand, so use `peg_drift_mm` and `socket_drift_mm` to see slip in the grasp.
 
 **In the PyBullet window:** scroll to zoom, Ctrl + left-drag to rotate the view, Ctrl + middle-drag to pan. Left-drag on an arm pulls it with a spring, so you can feel the controller's stiffness.
 
