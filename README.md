@@ -2,22 +2,25 @@
 
 Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms in PyBullet, a peg-and-socket task, and an operator on a PS5 DualSense (or PS4) controller.
 
-**Current state (work in progress).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints. Each arm runs its own Cartesian impedance controller with gravity compensation, which includes the weight of the held part. The gamepad moves both hands. Next: the scripted insertion (`run_insertion.py`), the logger and metrics, and Lee's controller. See "Known issues" below.
+**Current state (work in progress).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints. Each arm runs its own Cartesian impedance controller with gravity compensation, which includes the weight of the held part. The gamepad moves both hands. Each run is one trial: it ends on success (peg tip 30 mm into the socket), a lost grasp or the time limit, and adds one row of measures to `pilot_results.csv`. Phase 3 is submitted (report in `reports/`): in 10 teleoperated pilot trials, 6 succeeded and 4 lost a grasp. Next: the slip flag from pose drift, rumble cues, the scripted insertion (`run_insertion.py`) and Lee's controller. See "Known issues" below.
 
 ## Files
 
 | File | What it is |
 |---|---|
-| `run_trial.py` | Runs one trial: builds the scene, runs the control loop, moves the hands from the gamepad, watches the grasps |
+| `run_trial.py` | Runs one trial: builds the scene, runs the control loop, moves the hands from the gamepad, watches the grasps, checks for success and logs the measures |
 | `run_insertion.py` | Placeholder for the scripted insertion (empty for now) |
 | `scripts/scene.py` | The scene: table, two Pandas at their start poses, the peg and socket, and the grasp constraints |
 | `scripts/robot.py` | Panda indices and torque limits, `read_state()`, `tool_gravity()`, `force_magnitude()` |
 | `scripts/controllers.py` | `impedance_torque()`: the per-arm Cartesian impedance controller and its gains |
 | `scripts/teleop.py` | Gamepad rate mapping and the target clamp |
+| `scripts/metrics.py` | `TrialMetrics`: insertion depth, success, contact force, socket displacement and grasp drift; `append_csv()` |
 | `scripts/helper.py` | `euler2rot()` |
 | `controller_test_ps5.py` | Unchanged copy of the course file: the `F710Controller` gamepad class, plus a test program |
 | `two_arm_template.py` | The original single-file version (two arms holding still, no parts). Kept as a reference |
 | `environment.yml` | The conda environment: the course's `franka-haptics` plus scipy |
+| `pilot_results.csv` | The Phase 3 pilot trials (10 with the gamepad), one row per trial |
+| `reports/` | Submitted reports (Phase 3) |
 
 ## 1. Set up the environment (conda)
 
@@ -63,6 +66,8 @@ conda activate franka-haptics
 python run_trial.py --gui            # open the window; both arms hold their part still
 python run_trial.py --gui --pad      # move both hands with the gamepad
 python run_trial.py --seconds 5      # no window; prints how well each arm held
+python run_trial.py --gui --pad --offset 10   # a pilot trial: the socket starts up to 10 mm out of line
+python run_trial.py --gui --pad --offset 10 --seed 3   # repeat the same offset
 python controller_test_ps5.py --list        # is the gamepad found?
 python controller_test_ps5.py --duration 10 # print stick and button events for 10 s
 ```
@@ -83,6 +88,8 @@ right: hand moved 0.00 mm from start, orientation error 0.00 deg
 | Buttons 3 / 0 (Triangle / Cross) | right hand up / down |
 
 Button numbers can differ between controllers: check yours with `python controller_test_ps5.py --duration 10`. Each input sets the hand target's *velocity* (up to 0.1 m/s), and the target is never allowed more than 5 cm ahead of the hand, so pushing against an obstacle can't build up a huge force.
+
+**Trials and measures.** Each run builds the same scene, lets both arms settle for 1 s, then starts the clock. It succeeds when the peg tip is inside the hole and at least 30 mm below the rim (`TARGET_DEPTH` in `scripts/metrics.py`) with both grasps attached. It fails when a grasp is released or at the time limit (`--seconds`, default 60). Ctrl+C ends it as "stopped". To reset, run it again. Without `--offset` the peg starts lined up with the hole, so a straight push succeeds; `--offset` is what makes the operator line it up first. The measures (times in simulated seconds) are printed and appended to `--log` (default `pilot_results.csv`; `--log ""` for none). `socket_displacement_mm` includes the operator moving the holding hand, so use `peg_drift_mm` and `socket_drift_mm` to see slip in the grasp.
 
 **In the PyBullet window:** scroll to zoom, Ctrl + left-drag to rotate the view, Ctrl + middle-drag to pan. Left-drag on an arm pulls it with a spring, so you can feel the controller's stiffness.
 
@@ -128,7 +135,8 @@ The PyBullet Quickstart Guide (in the course package, `doc/`) documents every `p
 
 ## Known issues
 
-- **The grasp slip check misses most slips.** `run_trial.py` removes a grasp when the constraint force goes over 12 N. But PyBullet caps each of the three force components at `maxForce` (10 N), so the force can reach 12 N only when two or more axes are saturated. An overload along one axis, such as the insertion push along the peg, lets the peg slide tens of centimetres with no report. The roadmap's slip flag should come from the hand-to-part pose drift instead. Being fixed.
+- **The grasp slip check misses most slips.** `run_trial.py` removes a grasp when the constraint force goes over 12 N. But PyBullet caps each of the three force components at `maxForce` (10 N), so the force can reach 12 N only when two or more axes are saturated. An overload along one axis, such as the insertion push along the peg, lets the peg slide tens of centimetres with no report. The roadmap's slip flag should come from the hand-to-part pose drift instead; the drift columns in the CSV already measure it. Being fixed.
+- The GUI runs about 2.6 times slower than real time (`time.sleep(DT)` on top of the computation). Logged times are simulated time.
 - The release message says "Peg slipped!" for the socket too.
 - `run_insertion.py` is still empty.
 
