@@ -8,27 +8,69 @@ from scripts.robot import ARM, FINGERS, EE_LINK      # joint and link indices ar
 DT = 1.0 / 1000                      # physics and control step (s); PyBullet's default is 1/240
 
 
-def build_scene(gui):
+TILTS = (-90, -45, 0, 45, 90)        # start tilts about the camera axis (world x) tested in the experiment (deg)
+GRASP_ANGLES = (-30, -15, 0, 15, 30) # socket's angle theta in the finger pad plane, about the hand's y axis (deg)
+PEG_GRASP_ANGLES = tuple(range(-60, 61, 15))   # the peg's angle theta, -60..60 in 15 deg steps (user's choice, 2026-12-05).
+# The in-plane turn the operator needs is theta_socket + theta_peg. Up to +-90 deg it passed at all 25 tilt pairs; at
+# -105 deg (e.g. socket -30, peg -75) one forearm (joint 5) reached its limit at 3-4 tilt pairs. So -60..60 here.
+
+
+def rot_x(deg):
+    return R.from_euler("x", deg, degrees=True).as_matrix()
+
+
+def rot_y(deg):
+    return R.from_euler("y", deg, degrees=True).as_matrix()
+
+
+def build_scene(gui, tilts=(0.0, 0.0), grasp_angles=(0.0, 0.0)):
+    """Plane, table, two Frankas, the socket in the left hand and the peg in the right hand.
+
+    tilts: start tilt of the (left, right) hand about world x, the camera axis, in degrees (explainer 7.2).
+    grasp_angles: angle theta of the (socket, peg) in its hand's finger pad plane, about the hand's y axis,
+    in degrees (explainer 7.3). Only the operator can see it; the controller never reads it.
+    """
     p.connect(p.GUI if gui else p.DIRECT)
+    if gui:
+        # Don't draw while the scene is built: the start-pose IK resets the joints many times, which showed in the
+        # window as the arms jumping around (2026-12-05). Drawing is switched back on at the end of this function.
+        p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 0)
+        # No side panels or camera previews, only the 3D view (user's request, 2026-12-05).
+        for flag in (p.COV_ENABLE_GUI, p.COV_ENABLE_RGB_BUFFER_PREVIEW, p.COV_ENABLE_DEPTH_BUFFER_PREVIEW,
+                     p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW):
+            p.configureDebugVisualizer(flag, 0)
     p.setAdditionalSearchPath(pybullet_data.getDataPath())   # folder with plane.urdf, table/, franka_panda/
     p.setGravity(0, 0, -9.81)
     p.setTimeStep(DT)
     p.loadURDF("plane.urdf")
     table = p.loadURDF("table/table.urdf", [0.5, 0, 0], useFixedBase=True)
     top = p.getAABB(table, -1)[1][2]           # tabletop height, about 0.626 m
-    if gui:                                     # view from behind the robots
-        p.resetDebugVisualizerCamera(cameraDistance=1.6, cameraYaw=-90, cameraPitch=-30,
-                                     cameraTargetPosition=[0.4, 0, top])
-    # Side by side on the back edge of the table, both facing +x.
+    if gui:     # from behind the robots, looking down on the table: the user's view of 2026-12-05 (their screenshot
+                # read target (0.40, 0, 0.77), distance 1.0, pitch -53.2, yaw -91.2; yaw rounded to -90 for symmetry)
+        p.resetDebugVisualizerCamera(cameraDistance=1.0, cameraYaw=-90, cameraPitch=-53.2,
+                                     cameraTargetPosition=[0.40, 0, 0.77])
+    # Side by side on the back edge of the table, both facing +x. A tilt turns the hand in place about world x.
     arms = {
-        "left": load_panda([0.0, 0.3, top + 0.02], ee_pose=[0.5, 0.2, top + 0.5], ee_Rot=helper.euler2rot(np.pi/2,0,0)),
-        "right": load_panda([0.0, -0.3, top + 0.02], ee_pose=[0.5, -0.2, top + 0.5], ee_Rot=helper.euler2rot(-np.pi/2, 0, 0)),
+        "left": load_panda([0.0, 0.3, top + 0.02], ee_pose=[0.5, 0.2, top + 0.5],
+                           ee_Rot=rot_x(tilts[0]) @ helper.euler2rot(np.pi/2, 0, 0)),
+        "right": load_panda([0.0, -0.3, top + 0.02], ee_pose=[0.5, -0.2, top + 0.5],
+                            ee_Rot=rot_x(tilts[1]) @ helper.euler2rot(-np.pi/2, 0, 0)),
     }
-    constraint_ids = {"right":attach_to_arm(arms["right"], Load_peg(arms["right"])), 
-                      "left":attach_to_arm(arms["left"], load_hole(arms["left"]))}  # create peg and hole and save their ids
-    
+    constraint_ids = {"right": attach_to_arm(arms["right"], Load_peg(arms["right"], grasp_angles[1]), grasp_angles[1]),
+                      "left": attach_to_arm(arms["left"], load_hole(arms["left"], grasp_angles[0]), grasp_angles[0])}
+
      # attach the peg to the right arm and the hole to the left arm
+    if gui:
+        p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
     return arms, constraint_ids
+
+
+# Natural postures for a hand pointing straight up at the start (left -90 deg, right +90 deg): elbow out to the
+# side, away from the other arm, at least 0.66 rad from every joint limit. Found 2026-12-05 by an IK search from
+# 300 random seeds (only 8 reached the pose at all, all with the wrist turned about 2 rad); the earlier random
+# search picked postures with the base turned about 130 deg, which looked contorted. load_panda tries these first.
+NATURAL_SEEDS = ([0.79, 0.68, -0.90, -2.27, -2.18, 0.64, 1.63],     # left arm, hand up
+                 [-0.89, 0.79, 1.02, -2.26, 2.04, 0.74, -0.13])     # right arm, hand up
 
 
 def load_panda(base_pos, base_yaw=0.0,ee_pose = None, ee_Rot=None):
@@ -56,22 +98,51 @@ def load_panda(base_pos, base_yaw=0.0,ee_pose = None, ee_Rot=None):
     # The IK starts from the current joint state, and a freshly loaded URDF sits at q = 0
     # (arm straight up, a singular pose). Start from the rest pose instead, then re-run
     # the IK a few times from its own answer to tighten the solution.
-    for j, q in zip(ARM, rest_poses):
-        p.resetJointState(robot, j, q)
-    for _ in range(20):
-        q_0 = p.calculateInverseKinematics(
-            robot,
-            EE_LINK,
-            ee_pose,
-            R.from_matrix(ee_Rot).as_quat(),
-            lowerLimits=lower_limits,
-            upperLimits=upper_limits,
-            jointRanges=joint_ranges,
-            restPoses=rest_poses,
-            maxNumIterations=100,
-            residualThreshold=1e-5
-        )
-        for j, q in zip(ARM, q_0):
+    def solve(rest):
+        for j, q in zip(ARM, rest):
+            p.resetJointState(robot, j, q)
+        for _ in range(20):
+            q_0 = p.calculateInverseKinematics(
+                robot,
+                EE_LINK,
+                ee_pose,
+                R.from_matrix(ee_Rot).as_quat(),
+                lowerLimits=lower_limits,
+                upperLimits=upper_limits,
+                jointRanges=joint_ranges,
+                restPoses=rest,
+                maxNumIterations=100,
+                residualThreshold=1e-5
+            )
+            for j, q in zip(ARM, q_0):
+                p.resetJointState(robot, j, q)
+        q = np.array([p.getJointState(robot, j)[0] for j in ARM])
+        ls = p.getLinkState(robot, EE_LINK, computeForwardKinematics=True)
+        reached = (np.linalg.norm(np.array(ls[4]) - ee_pose) < 1e-3 and np.linalg.norm(
+            R.from_matrix(np.array(p.getMatrixFromQuaternion(ls[5])).reshape(3, 3).T @ ee_Rot).as_rotvec()) < 0.01)
+        margin = float(np.min(np.minimum(q - lower_limits[:7], np.array(upper_limits[:7]) - q)))
+        return q, reached, margin
+
+    q_best, reached, margin = solve(rest_poses)
+    # 2026-12-05: for a hand pointing straight up (start tilt -90 deg left / +90 deg right) the default seed lands on
+    # a contorted solution with joint 2 exactly at its limit, and torque control (TDE in particular) then pushes
+    # against the limit. If the solution is within 0.3 rad of a limit (the controller's joint-limit buffer), try the
+    # natural postures above, then seeded random rest poses, and keep the first reaching solution that is 0.3 rad
+    # clear with the elbow out to the side, else the one with the most margin. Other start poses are unchanged
+    # (their margins are 0.77 rad or more).
+    if margin < 0.3 or not reached:
+        rng = np.random.default_rng(0)
+        seeds = [list(s) for s in NATURAL_SEEDS] + [
+            list(rng.uniform(np.array(lower_limits[:7]) + 0.3, np.array(upper_limits[:7]) - 0.3)) for _ in range(40)]
+        for seed in seeds:
+            q, ok, m = solve(seed + finger_open)
+            elbow_out = abs(p.getLinkState(robot, 3, computeForwardKinematics=True)[4][1]) > abs(base_pos[1])
+            if ok and m >= 0.3 and elbow_out:
+                q_best, reached, margin = q, ok, m
+                break
+            if ok and (m > margin or not reached):
+                q_best, reached, margin = q, ok, m
+        for j, q in zip(ARM, q_best):
             p.resetJointState(robot, j, q)
     for j in FINGERS:
         p.resetJointState(robot, j, 0.04)       # fingers open
@@ -84,11 +155,31 @@ def load_panda(base_pos, base_yaw=0.0,ee_pose = None, ee_Rot=None):
 
 
 BOX_SIZE = [0.01, 0.01, 0.05] #the half of the box side lengths, if you want a box with 2x2x10 cm, use [0.01, 0.01, 0.05]
-def Load_peg(arm):
+PEG_OFFSET = BOX_SIZE[2] - 0.01      # peg centre sits this far out along the tool axis from the grasp point (m)
+
+
+def grasp_frame(offset, grasp_angle=0.0):
+    """Where a held part sits in its hand's EE frame: rotated by grasp_angle (deg) about the hand's y axis
+    (in the pad plane), with its centre `offset` out along its own axis, so the axis passes through the grasp point."""
+    Rg = rot_y(grasp_angle)
+    return Rg @ np.array([0.0, 0.0, offset]), Rg
+
+
+def pose_in_hand(arm, offset, grasp_angle=0.0):
+    """World position and quaternion of a part held at grasp_frame(offset, grasp_angle)."""
+    ls = p.getLinkState(arm, EE_LINK, computeForwardKinematics=True)
+    R_hand = np.array(p.getMatrixFromQuaternion(ls[5])).reshape(3, 3)
+    pos, Rg = grasp_frame(offset, grasp_angle)
+    return np.array(ls[4]) + R_hand @ pos, R.from_matrix(R_hand @ Rg).as_quat()
+
+
+def Load_peg(arm, grasp_angle=0.0):
     vis = p.createVisualShape(p.GEOM_BOX, halfExtents=BOX_SIZE, rgbaColor=[1, 0, 0, 1])
     col = p.createCollisionShape(p.GEOM_BOX, halfExtents=BOX_SIZE)
-    pose = p.getLinkState(arm, EE_LINK)
-    peg = p.createMultiBody(baseMass=0.1, baseCollisionShapeIndex=col, baseVisualShapeIndex=vis, basePosition=np.add(pose[4], [0, BOX_SIZE[2]-0.01, 0]), baseOrientation=pose[5])
+    # Spawn where the grasp holds it: offset along the hand's own z (2026-12-05 fix; it used a world-axis
+    # offset [0, 0.04, 0], right only at the default start pose).
+    pos, quat = pose_in_hand(arm, PEG_OFFSET, grasp_angle)
+    peg = p.createMultiBody(baseMass=0.1, baseCollisionShapeIndex=col, baseVisualShapeIndex=vis, basePosition=pos, baseOrientation=quat)
     return peg
 
 # create hole with 5 walls, the hole is a square with side length 2*(BOX_SIZE[0] + CLEARANCE):
@@ -96,7 +187,15 @@ def Load_peg(arm):
 WALL_HALF_THICKNESS, WALL_HALF_HEIGHT = 0.001, 0.02
 CLEARANCE = 0.002
 HOLE_HALF_SIZE = BOX_SIZE[0] + CLEARANCE
-def load_hole(arm):
+def load_hole(arm, grasp_angle=0.0):
+    col, vis = socket_shapes()
+    pos, quat = pose_in_hand(arm, 0.0, grasp_angle)
+    hole = p.createMultiBody(baseMass=0.3, baseCollisionShapeIndex=col, baseVisualShapeIndex=vis, basePosition=pos, baseOrientation=quat)
+    return hole
+
+
+def socket_shapes():
+    """Collision and visual shapes of the socket: a base plate and four walls; the hole opens along its +z."""
     # [[base],[front],[back],[right],[left]]
     sizes = [[HOLE_HALF_SIZE+WALL_HALF_THICKNESS*2,HOLE_HALF_SIZE+WALL_HALF_THICKNESS*2,WALL_HALF_THICKNESS],
              [WALL_HALF_THICKNESS,HOLE_HALF_SIZE+WALL_HALF_THICKNESS*2,WALL_HALF_HEIGHT],
@@ -112,20 +211,20 @@ def load_hole(arm):
 
     col = p.createCollisionShapeArray([p.GEOM_BOX]*len(sizes), halfExtents=sizes, collisionFramePositions=locations)
     vis = p.createVisualShapeArray([p.GEOM_BOX]*len(sizes), halfExtents=sizes, visualFramePositions=locations, rgbaColors=[[0, 1, 0, 1]]*len(sizes))
+    return col, vis
 
-    pose = p.getLinkState(arm, EE_LINK)
-    hole = p.createMultiBody(baseMass=0.3, baseCollisionShapeIndex=col, baseVisualShapeIndex=vis, basePosition=pose[4], baseOrientation=pose[5])
-    return hole
 
-    
 # attach an object to the end effector of the arm with a fixed constraint
-def attach_to_arm(arm, Obj):
-    """Attach an object (peg or hole) to the arm's end effector with a fixed constraint."""
-    pose = p.getLinkState(arm, EE_LINK)
+def attach_to_arm(arm, Obj, grasp_angle=0.0):
+    """Attach an object (peg or hole) to the arm's end effector with a fixed constraint.
+
+    grasp_angle: the part's angle theta in the pad plane, about the hand's y axis (deg); 0 = along the hand's z.
+    """
     if p.getDynamicsInfo(Obj, linkIndex=-1)[0] < 0.2:
-        offset = BOX_SIZE[2] - 0.01
+        offset = PEG_OFFSET
     else:
         offset = 0.0
+    pos, Rg = grasp_frame(offset, grasp_angle)
     constraint_id = p.createConstraint(
     parentBodyUniqueId=arm,
     parentLinkIndex=EE_LINK,
@@ -133,8 +232,9 @@ def attach_to_arm(arm, Obj):
     childLinkIndex=-1, # -1 refers to the base of the tool
     jointType=p.JOINT_FIXED,
     jointAxis=[0, 0, 0],
-    parentFramePosition=[0, 0, offset], # Offset relative to the end-effector frame
-    childFramePosition=[0, 0, 0]   # Offset relative to the tool base frame
+    parentFramePosition=pos.tolist(),   # Offset relative to the end-effector frame
+    childFramePosition=[0, 0, 0],       # Offset relative to the tool base frame
+    parentFrameOrientation=R.from_matrix(Rg).as_quat().tolist(),   # the part's angle theta in the pad plane
     )
 
     max_holding_force = 10.0  # in Newtons

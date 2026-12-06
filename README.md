@@ -2,7 +2,10 @@
 
 Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms in PyBullet, a peg-and-socket task, and an operator on a PS5 DualSense (or PS4) controller.
 
-**Current state (work in progress).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints. Each arm runs its own Cartesian impedance controller with gravity compensation, which includes the weight of the held part. The gamepad moves both hands. Each run is one trial: it ends on success (peg tip 30 mm into the socket), a lost grasp or the time limit, and adds one row of measures to `pilot_results.csv`. Phase 3 is submitted (report in `reports/`): in 10 teleoperated pilot trials, 6 succeeded and 4 lost a grasp. Next: the slip flag from pose drift, rumble cues, the scripted insertion (`run_insertion.py`) and Lee's controller. See "Known issues" below.
+**Current state (work in progress, 2026-12-06).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints.
+- **Phase 3** (`run_trial.py`): each arm runs its own Cartesian impedance controller, the baseline. Report in `reports/`: in 10 teleoperated pilot trials, 6 succeeded and 4 lost a grasp.
+- **Phase 4** (`run_teleop.py`, section 4 below): Lee, Chang and Jamisola's (2014) relative impedance controller with TDE and IVF, plus our shared-control layer, and the baseline as a "full teleop" mode. The Options button switches between them; a second window shows a camera on each hand.
+- **For the reports and the slides:** start with [docs/BRIEF_FOR_REPORT_AI.md](docs/BRIEF_FOR_REPORT_AI.md). It covers the design, the problems we hit, the results so far and what is still missing. The derivations are in [docs/shared-control-explainer.md](docs/shared-control-explainer.md).
 
 ## Files
 
@@ -19,8 +22,19 @@ Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms 
 | `controller_test_ps5.py` | Unchanged copy of the course file: the `F710Controller` gamepad class, plus a test program |
 | `two_arm_template.py` | The original single-file version (two arms holding still, no parts). Kept as a reference |
 | `environment.yml` | The conda environment: the course's `franka-haptics` plus scipy |
-| `pilot_results.csv` | Pilot trials with the gamepad, one row per trial. The first 10 are the ones in the Phase 3 report; the rest were recorded while filming the video |
-| `reports/` | Submitted reports (Phase 3) |
+| `pilot_results.csv` | Pilot trials with the gamepad, one row per trial. The first 10 are the ones in the Phase 3 report; the rest were recorded while filming the video or later |
+| `run_teleop.py` | Phase 4 trial runner: shared control (Lee 2014 + our layer) and full teleop, switched with Options; hand cameras; one CSV row per trial (section 4) |
+| `scripts/relative.py` | Relative pose of the peg hand in the socket hand's frame, the relative Jacobian $J_R$, the placement Jacobian |
+| `scripts/relative_control.py` | `RelativeTDE`: Lee's law (TDE + IVF) with a lower-priority placement task and null-space terms |
+| `scripts/reference.py` | The relative references: hold, the coincide-button move, the operator's in-plane reference, the insertion aid |
+| `scripts/session.py` | Both controllers, the state machine (START, PLANES, ALIGN, INSERT), buttons, mode switching, rumble force |
+| `scripts/contact.py` | Peg–socket contact wrench from PyBullet's contact points |
+| `scripts/hand_cameras.py` | A camera on each hand, shown in an OpenCV window |
+| `scripts/scripted_pad.py` | A fake gamepad for headless tests; its "operator" reads the true poses |
+| `checks/` | Verification scripts: Jacobian, contact wrench, button move at all 25 start pairs, full teleop, hand-camera views, reach |
+| `docs/` | The brief for the reports, the design notes, the references (BibTeX) and figures |
+| `data/` | Logged trials worth keeping. `informal_gamepad_tries_2026-12-05.csv`: one member's informal tries while the code was changing (not study data) |
+| `reports/` | Our reports (Phase 2, Phase 3) |
 
 ## 1. Set up the environment (conda)
 
@@ -93,7 +107,64 @@ Button numbers can differ between controllers: check yours with `python controll
 
 **In the PyBullet window:** scroll to zoom, Ctrl + left-drag to rotate the view, Ctrl + middle-drag to pan. Left-drag on an arm pulls it with a spring, so you can feel the controller's stiffness.
 
-## 4. How it works
+## 4. Phase 4: shared control and full teleop (`run_teleop.py`)
+
+One trial has two controllers, and the **Options** button switches between them at any time:
+- **shared**: Lee 2014's relative impedance controller (TDE + IVF) with our shared-control layer.
+  - Square makes the robot turn and move both hands until their finger-pad planes coincide, 0.3 m apart.
+  - Then you line the peg up inside that plane (two positions, one rotation) and push it in. The robot holds the other three DOF.
+  - Circle turns the insertion aid on and off: it freezes the insertion axis, damps sideways motion and caps the push at about 5 N.
+- **full**: the Phase 3 per-arm impedance controller. You drive all 12 DOF, and holding L2 or R2 makes that hand's inputs turn it instead of moving it.
+
+```
+conda activate franka-haptics
+python run_teleop.py --gui --pad                          # the experiment: random start tilts, starts in shared
+python run_teleop.py --gui --pad --mode full --tilts 0 0  # start in full teleop, no tilt
+python run_teleop.py --gui --pad --grasp-angle random     # also hold each part crooked in the fingers
+python run_teleop.py --gui --pad --no-cams                # without the hand-camera window
+python run_teleop.py --script shared --tilts 45 -45 --seconds 40 --log ""   # headless test with a scripted operator
+```
+
+| Flag | Meaning |
+|---|---|
+| `--mode shared` / `full` | controller at the start (default `shared`) |
+| `--tilts L R` or `random` | start tilt of the left and right hand about world $x$ (the camera axis), in degrees. `random` (default) draws each from −90 to 90 in 45° steps |
+| `--grasp-angle S P` or `random` | angle of the socket and of the peg in the fingers, in degrees. Default `0 0`; `random` draws the socket from −30..30 and the peg from −60..60 in 15° steps |
+| `--seed N` | seed for the random draws (default: a new one, printed and logged) |
+| `--seconds T` | time limit in simulated seconds (default 120) |
+| `--log FILE` | CSV that gets one row per trial (default `trials.csv`, git-ignored; `""` for none). Copy rows you want to keep into `data/` |
+| `--grasp-rule sustained` / `instant` | a grasp counts as lost after 20 ms over 12 N (default), or after one step as in the Phase 3 pilot |
+| `--no-cams` | no hand-camera window |
+| `--script NAME` | a scripted pad for tests: `hold`, `coincide`, `shared`, `shared-miss`, `full` |
+
+**Controls.** Button numbers are pygame's PS4 layout; check yours with `python controller_test_ps5.py --duration 10` and change the constants at the top of `scripts/teleop.py` if they differ.
+
+| Input | Shared mode | Full teleop |
+|---|---|---|
+| Options (6) | switch to full teleop | switch to shared (starts again at START) |
+| Square (2) | coincide: START or ALIGN → PLANES | nothing |
+| Circle (1) | insert aid on / off: ALIGN ↔ INSERT | nothing |
+| Left stick | peg hand in the common plane, relative to the socket hand: up/down along the socket hand's $x$, left/right towards / away from the socket | left hand along world $x$, $y$ |
+| D-pad up / down (11, 12) | — | left hand up / down |
+| Right stick left/right | turn the peg relative to the socket about the plane's normal (both hands turn, half each) | right hand along world $x$, $y$ |
+| Triangle / Cross (3, 0) | — | right hand up / down |
+| Hold L2 / R2 | — | that hand's inputs turn it about its own $x$, $y$, $z$ |
+| Rumble | contact force along the insertion axis | peg–socket contact force |
+
+**Shared-mode flow:**
+1. START: the hands hold where they are.
+2. Square → PLANES: the button move takes 3.5 to 15 s. The sticks do nothing during it.
+3. ALIGN: you line the peg up in the plane.
+4. Circle → INSERT: push in.
+5. Circle again goes back to ALIGN; Square in ALIGN runs the button move again.
+
+The window shows the mode and state, and the console prints every transition.
+
+**Hand cameras.** With `--gui` a second window shows a camera fixed to each hand (socket hand left, peg hand right). Each camera sits 14 cm beside the fingertips and looks at the common plane from the side. After the coincide button, the left stick moves the peg up/down and left/right in the socket camera's image. The window is drawn at most 15 times a second, and less often if rendering would slow the trial. Closing it does not end the trial.
+
+**Checks** (headless, from the repo folder): `python checks/relative_check.py`, `contact_check.py`, `shared_control_check.py` (all 25 start pairs; a few minutes), `full_teleop_check.py`, `hand_camera_check.py --tilts 45 -45 --grasp-angle 15 -30`. Results are in `docs/BRIEF_FOR_REPORT_AI.md`, section 7.
+
+## 5. How the Phase 3 baseline works
 
 **Scene** (`scripts/scene.py`). The course table (top at $z \approx 0.626$ m) with two Pandas side by side at $y = \pm 0.3$ m. Inverse kinematics puts the hands at $(0.5, \pm 0.2)$ m, 0.5 m above the table, facing each other. The physics and control step is 1/1000 s.
 - **Peg:** 2 × 2 × 10 cm, 0.1 kg, held by the right hand with its centre 4 cm out from the point between the fingertips.
@@ -121,7 +192,7 @@ The result is clipped to the Panda's torque limits (87 N m for joints 1 to 4, 12
 | Same, without the part's weight term | Left sags 7.36 mm ($= 0.3 \cdot 9.81/400$); right sags 2.45 mm and tilts 0.11° (the peg's 4 cm offset) |
 | 30 N push on the peg for 0.2 s | The peg slides up to 363 mm out of the hand, then returns to within 0.02 mm |
 
-## 5. PyBullet torque-control rules
+## 6. PyBullet torque-control rules
 
 These cause most "the arm does nothing" or "the arm flies away" bugs:
 
@@ -136,7 +207,11 @@ The PyBullet Quickstart Guide (in the course package, `doc/`) documents every `p
 ## Known issues
 
 - **The grasp slip check misses most slips.** `run_trial.py` removes a grasp when the constraint force goes over 12 N. But PyBullet caps each of the three force components at `maxForce` (10 N), so the force can reach 12 N only when two or more axes are saturated. An overload along one axis, such as the insertion push along the peg, lets the peg slide tens of centimetres with no report. The roadmap's slip flag should come from the hand-to-part pose drift instead; the drift columns in the CSV already measure it. Being fixed.
-- The GUI runs about 2.6 times slower than real time (`time.sleep(DT)` on top of the computation). Logged times are simulated time.
+- `run_trial.py` runs about 2.6 times slower than real time in the GUI (`time.sleep(DT)` on top of the computation). `run_teleop.py` keeps to real time. Logged times are simulated time.
+- **`run_teleop.py`, open points:**
+  - The button numbers have not been confirmed on our pad.
+  - The hand cameras' cost in the GUI has not been measured: the end of a run prints the time per frame; compare with `--no-cams` if the arms feel slow.
+  - In informal tries, operators pushed the peg in from ALIGN without the insert aid, with contact forces up to about 105 N and many lost grasps. See the brief, section 9.
 - The release message says "Peg slipped!" for the socket too.
 - `run_insertion.py` is still empty.
 

@@ -5,3 +5,6 @@ pixi.lock
 .env
 .vscode/
 timings_*.json
+# run_teleop.py's default trial log and hand_camera_check.py's frames stay local; copy rows worth keeping into data/
+trials.csv
+hand_camera_frames/
