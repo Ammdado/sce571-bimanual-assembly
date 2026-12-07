@@ -1,4 +1,5 @@
-"""Eye-in-hand cameras: one on each hand, shown side by side in an OpenCV window (added 2026-12-06, user's request).
+"""Eye-in-hand cameras: one on each hand, shown one above the other in an OpenCV window (added 2026-12-06, user's
+request; stacked instead of side by side the same day, also on request: the socket hand's camera on top).
 
 Each camera is fixed to its hand's EE frame (panda_grasptarget, between the fingertips) and moves with the hand:
 - It sits MOUNT_Y out along the finger-closing axis y, level with the fingertips (a bracket at the side of the
@@ -15,6 +16,11 @@ Each camera is fixed to its hand's EE frame (panda_grasptarget, between the fing
 
 Rendering costs wall time, so a frame is drawn at most FPS times a second, and less often if rendering would take
 more than MAX_SHARE of the wall time (the trial loop runs in real time and only sleeps while it is ahead).
+The window is sized by scripts/window_layout.py to the screen's full height, and each frame is scaled up to the
+window (the cameras still render 320 x 240 each; rendering more pixels costs more time, see below).
+Measured in the GUI on 2026-12-06 (scripted 12.9 s trial, shadows off): a pair of 320 x 240 images takes about 28 ms,
+so about 7 frames a second; the trial took 39.4 s of wall time with the cameras and 25.7 s without (37.2 s with
+400 x 300 images at about 5 frames a second). A 10 % share gave 35.9 s at under 3 frames a second, so 20 % stays.
 The course's vision scripts show their cameras the same way (cv2.imshow + waitKey). OpenCV, not pygame: an
 SDL (pygame) window would stop the pad from working whenever another window has the focus.
 """
@@ -26,7 +32,7 @@ import pybullet as p
 
 from scripts.robot import EE_LINK
 
-WIDTH, HEIGHT = 400, 300        # pixels per camera
+WIDTH, HEIGHT = 320, 240        # pixels per camera (the window can be enlarged; the image scales)
 FOV = 80.0                      # vertical field of view (deg)
 NEAR, FAR = 0.01, 3.0           # clipping distances (m)
 MOUNT_Y = 0.14                  # camera offset beside the finger pads, along EE y (m)
@@ -35,6 +41,15 @@ AIM_Z = 0.10                    # aim point on the hand's approach axis (m)
 FPS = 15.0                      # most frames per second
 MAX_SHARE = 0.2                 # most share of wall time spent rendering
 WINDOW = "Hand cameras"
+SEP = 4                         # rows between the two images
+ASPECT = WIDTH / (2 * HEIGHT + SEP)     # width / height of the window's image
+
+
+def _text(img, text, org, scale, color):
+    """Text with a white outline, readable on any background."""
+    thick = max(1, round(scale / 0.6))
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thick + 1, cv2.LINE_AA)
+    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
 
 
 def hand_view(robot, side):
@@ -57,22 +72,25 @@ class HandCameras:
         self.next_time, self.frames, self.render_time = 0.0, 0, 0.0
         if show:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)       # resizable; the image scales with the window
-            cv2.resizeWindow(WINDOW, 2 * WIDTH + 4, HEIGHT)
+            cv2.resizeWindow(WINDOW, WIDTH, 2 * HEIGHT + SEP)
 
-    def grab(self, label=None):
-        """Both camera images side by side (BGR), each with its name; label (mode and state) along the bottom."""
+    def grab(self, label=None, size=None):
+        """Both camera images, socket hand on top, peg hand below (BGR), each with its name; label (mode and state)
+        along the bottom. size = (width, height) scales the pair to that size first, so the text stays sharp."""
         imgs = []
         for name, robot, side in self.cams:
             _, _, rgba, _, _ = p.getCameraImage(WIDTH, HEIGHT, hand_view(robot, side), self.proj,
                                                 renderer=self.renderer, flags=p.ER_NO_SEGMENTATION_MASK)
-            bgr = cv2.cvtColor(np.reshape(np.asarray(rgba, dtype=np.uint8), (HEIGHT, WIDTH, 4)), cv2.COLOR_RGBA2BGR)
-            cv2.putText(bgr, name, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.putText(bgr, name, (8, 22), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (40, 40, 40), 1, cv2.LINE_AA)
-            imgs.append(bgr)
-        frame = np.hstack([imgs[0], np.full((HEIGHT, 4, 3), 40, np.uint8), imgs[1]])
+            imgs.append(cv2.cvtColor(np.reshape(np.asarray(rgba, dtype=np.uint8), (HEIGHT, WIDTH, 4)), cv2.COLOR_RGBA2BGR))
+        frame = np.vstack([imgs[0], np.full((SEP, WIDTH, 3), 40, np.uint8), imgs[1]])
+        if size is not None and tuple(size) != (frame.shape[1], frame.shape[0]):
+            frame = cv2.resize(frame, tuple(size), interpolation=cv2.INTER_LINEAR)
+        k = frame.shape[1] / WIDTH                            # text scale
+        lower = round(frame.shape[0] * (HEIGHT + SEP) / (2 * HEIGHT + SEP))       # top of the peg image
+        for (name, _, _), top in zip(self.cams, (0, lower)):
+            _text(frame, name, (round(8 * k), top + round(22 * k)), 0.6 * k, (40, 40, 40))
         if label:
-            cv2.putText(frame, label, (8, HEIGHT - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2, cv2.LINE_AA)
-            cv2.putText(frame, label, (8, HEIGHT - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (90, 30, 30), 1, cv2.LINE_AA)
+            _text(frame, label, (round(8 * k), frame.shape[0] - round(10 * k)), 0.5 * k, (90, 30, 30))
         return frame
 
     def update(self, label=None):
@@ -85,7 +103,12 @@ class HandCameras:
         if self.frames > 0 and cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
             self.show = False                 # the user closed the window: leave it closed, the trial goes on
             return False
-        cv2.imshow(WINDOW, self.grab(label))
+        try:
+            _, _, w, h = cv2.getWindowImageRect(WINDOW)      # draw at the window's size (scripts/window_layout.py
+            size = (w, h) if w > 0 and h > 0 else None        # sizes it to fill the screen's height)
+        except cv2.error:
+            size = None
+        cv2.imshow(WINDOW, self.grab(label, size))
         cv2.waitKey(1)
         spent = time.perf_counter() - now
         self.frames += 1

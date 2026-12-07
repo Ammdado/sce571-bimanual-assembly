@@ -18,8 +18,10 @@ Controls (DS4; button numbers from pygame's PS4 layout, check yours with `pixi r
           hold L2 / R2                     the same inputs turn the left / right hand about its own x, y, z
   The pad rumbles with the peg-socket contact force.
 
-With --gui a second window shows a camera on each hand (socket hand left, peg hand right), looking at the common
+With --gui a second window shows a camera on each hand (socket hand on top, peg hand below), looking at the common
 plane from the side (scripts/hand_cameras.py); --no-cams turns it off. Closing that window does not end the trial.
+On Windows the two windows are placed to fill the screen: the 3D view on the left, the cameras in a full-height
+column on the right (scripts/window_layout.py; without the cameras the 3D view fills the screen).
 
 Each hand starts tilted about the camera axis (world x) by -90..90 deg in 45 deg steps (--tilts, random by
 default); --grasp-angle holds the socket / peg crooked in the fingers (random: socket -30..30, peg -60..60 deg,
@@ -39,12 +41,13 @@ import time
 import numpy as np
 import pybullet as p
 
-from scripts.hand_cameras import HandCameras
+from scripts.hand_cameras import HandCameras, WINDOW as CAM_WINDOW, ASPECT as CAM_ASPECT
 from scripts.metrics import TrialMetrics, append_csv, TARGET_DEPTH
 from scripts.robot import force_magnitude
 from scripts.scene import build_scene, DT, TILTS, GRASP_ANGLES, PEG_GRASP_ANGLES
 from scripts.scripted_pad import ScriptedPad
 from scripts.session import Session, SHARED, FULL
+from scripts.window_layout import tile
 
 SETTLE = 1.0              # settling time before the trial starts (simulated s)
 GRASP_BREAK = 12.0        # a grasp is released above this constraint force (N), as in run_trial.py ...
@@ -97,7 +100,6 @@ def main():
           f"{ses.tde.mbar_scale[1]:.3f}, spectral radius of I - M^-1 Mbar = {ses.tde.rho:.2f} (must be < 1)")
     ses.settle(SETTLE)
     metrics = TrialMetrics(tools)
-    cams = HandCameras(robots) if args.gui and not args.no_cams else None
 
     pad = None
     if args.script:
@@ -106,7 +108,16 @@ def main():
         import pygame
         from controller_test_ps5 import F710Controller      # unchanged copy of the course file, in this folder
         pygame.init()
-        pad = F710Controller(index=0)
+        try:
+            pad = F710Controller(index=0)
+        except ValueError:
+            p.disconnect()
+            raise SystemExit("No gamepad found. Plug the controller in with a data cable (some cables only charge), "
+                             "check that it is listed by `pixi run pad-list` (conda: python controller_test_ps5.py --list), "
+                             "then start again. Without --pad the arms just hold still.")
+    cams = HandCameras(robots) if args.gui and not args.no_cams else None
+    if args.gui:
+        tile(CAM_WINDOW if cams is not None else None, CAM_ASPECT)
 
     outcome = "ended early"
     wall_start = time.time()

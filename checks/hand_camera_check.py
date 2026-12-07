@@ -2,7 +2,7 @@
 
     pixi run python checks/hand_camera_check.py --tilts 45 -45 --grasp-angle 15 -30 --out ../figures/hand-cameras
 
-Saves <out>/<tilts>_<grasp angles>_<n>_<state>.png (both cameras side by side) when the trial enters a new state and at the end,
+Saves <out>/<tilts>_<grasp angles>_<n>_<state>.png (socket camera on top, peg camera below) when the trial enters a new state and at the end,
 and prints the mean render time. Headless it uses the CPU renderer (TinyRenderer), which is slower than the GUI's
 OpenGL renderer and draws without shadows, so the timing here is an upper bound.
 """

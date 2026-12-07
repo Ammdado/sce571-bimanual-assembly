@@ -2,9 +2,10 @@
 
 Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms in PyBullet, a peg-and-socket task, and an operator on a PS5 DualSense (or PS4) controller.
 
-**Current state (work in progress, 2026-12-06).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints.
+**Current state (work in progress, 2026-12-07).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints.
 - **Phase 3** (`run_trial.py`): each arm runs its own Cartesian impedance controller, the baseline. Report in `reports/`: in 10 teleoperated pilot trials, 6 succeeded and 4 lost a grasp.
 - **Phase 4** (`run_teleop.py`, section 4 below): Lee, Chang and Jamisola's (2014) relative impedance controller with TDE and IVF, plus our shared-control layer, and the baseline as a "full teleop" mode. The Options button switches between them; a second window shows a camera on each hand.
+- **Replication:** Lee et al.'s impedance test, repeated in our scene. What was reproduced, with the numbers, and what differs: [docs/REPLICATION_STATEMENT.md](docs/REPLICATION_STATEMENT.md).
 - **For the reports and the slides:** start with [docs/BRIEF_FOR_REPORT_AI.md](docs/BRIEF_FOR_REPORT_AI.md). It covers the design, the problems we hit, the results so far and what is still missing. The derivations are in [docs/shared-control-explainer.md](docs/shared-control-explainer.md).
 
 ## Files
@@ -30,10 +31,11 @@ Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms 
 | `scripts/session.py` | Both controllers, the state machine (START, PLANES, ALIGN, INSERT), buttons, mode switching, rumble force |
 | `scripts/contact.py` | Peg–socket contact wrench from PyBullet's contact points |
 | `scripts/hand_cameras.py` | A camera on each hand, shown in an OpenCV window |
+| `scripts/window_layout.py` | Places the 3D view and the camera window to fill the screen (Windows only) |
 | `scripts/scripted_pad.py` | A fake gamepad for headless tests; its "operator" reads the true poses |
-| `checks/` | Verification scripts: Jacobian, contact wrench, button move at all 25 start pairs, full teleop, hand-camera views, reach |
+| `checks/` | Verification scripts: Jacobian, contact wrench, button move at all 25 start pairs, full teleop, hand-camera views, reach, the replication experiment |
 | `docs/` | The brief for the reports, the design notes, the references (BibTeX) and figures |
-| `data/` | Logged trials worth keeping. `informal_gamepad_tries_2026-12-05.csv`: one member's informal tries while the code was changing (not study data) |
+| `data/` | Logged trials worth keeping. `informal_gamepad_tries_2026-12-05.csv`: one member's informal tries while the code was changing (not study data). `replication/`: the runs of the replication experiment |
 | `reports/` | Our reports (Phase 2, Phase 3) |
 
 ## 1. Set up the environment (conda)
@@ -160,9 +162,11 @@ python run_teleop.py --script shared --tilts 45 -45 --seconds 40 --log ""   # he
 
 The window shows the mode and state, and the console prints every transition.
 
-**Hand cameras.** With `--gui` a second window shows a camera fixed to each hand (socket hand left, peg hand right). Each camera sits 14 cm beside the fingertips and looks at the common plane from the side. After the coincide button, the left stick moves the peg up/down and left/right in the socket camera's image. The window is drawn at most 15 times a second, and less often if rendering would slow the trial. Closing it does not end the trial.
+**Hand cameras.** With `--gui` a second window shows a camera fixed to each hand (socket hand on top, peg hand below). On Windows the 3D view and the camera column are placed to fill the screen. Each camera sits 14 cm beside the fingertips and looks at the common plane from the side. After the coincide button, the left stick moves the peg up/down and left/right in the socket camera's image. The window is drawn at most 15 times a second, and less often if rendering would slow the trial. Closing it does not end the trial.
 
 **Checks** (headless, from the repo folder): `python checks/relative_check.py`, `contact_check.py`, `shared_control_check.py` (all 25 start pairs; a few minutes), `full_teleop_check.py`, `hand_camera_check.py --tilts 45 -45 --grasp-angle 15 -30`. Results are in `docs/BRIEF_FOR_REPORT_AI.md`, section 7.
+
+**Replication experiment** (Lee 2014's impedance test): `python checks/replication_experiment.py --sets 1 2 3 --tilts 0 0` (a few minutes per set). `checks/plot_replication.py` draws the figures and needs matplotlib, which is not in the course environment. What was reproduced and what differs: `docs/REPLICATION_STATEMENT.md`.
 
 ## 5. How the Phase 3 baseline works
 
@@ -207,10 +211,10 @@ The PyBullet Quickstart Guide (in the course package, `doc/`) documents every `p
 ## Known issues
 
 - **The grasp slip check misses most slips.** `run_trial.py` removes a grasp when the constraint force goes over 12 N. But PyBullet caps each of the three force components at `maxForce` (10 N), so the force can reach 12 N only when two or more axes are saturated. An overload along one axis, such as the insertion push along the peg, lets the peg slide tens of centimetres with no report. The roadmap's slip flag should come from the hand-to-part pose drift instead; the drift columns in the CSV already measure it. Being fixed.
-- `run_trial.py` runs about 2.6 times slower than real time in the GUI (`time.sleep(DT)` on top of the computation). `run_teleop.py` keeps to real time. Logged times are simulated time.
+- `run_trial.py` runs about 2.6 times slower than real time in the GUI (`time.sleep(DT)` on top of the computation). `run_teleop.py` also runs slower than real time in the GUI: about half speed without the cameras and one third with them (measured on one PC, 2026-12-06). Logged times are simulated time.
 - **`run_teleop.py`, open points:**
   - The button numbers have not been confirmed on our pad.
-  - The hand cameras' cost in the GUI has not been measured: the end of a run prints the time per frame; compare with `--no-cams` if the arms feel slow.
+  - The hand cameras slow the GUI; use `--no-cams` if the arms feel too slow.
   - In informal tries, operators pushed the peg in from ALIGN without the insert aid, with contact forces up to about 105 N and many lost grasps. See the brief, section 9.
 - The release message says "Peg slipped!" for the socket too.
 - `run_insertion.py` is still empty.

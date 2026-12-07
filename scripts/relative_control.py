@@ -130,12 +130,16 @@ class RelativeTDE:
         self.JR_prev, self.J2_prev = JR, J2
 
         # --- relative impedance (Lee eq. 10) ---
-        Kp = ref.get("K_pos", K_POS * np.eye(3))
-        Ko = ref.get("K_rot", K_ROT * np.eye(3))
-        K = np.block([[Kp, np.zeros((3, 3))], [np.zeros((3, 3)), Ko]])
-        Bd = 2.0 * np.block([[np.sqrt(M_POS) * sqrtm_psd(Kp), np.zeros((3, 3))],
-                             [np.zeros((3, 3)), np.sqrt(M_ROT) * sqrtm_psd(Ko)]])
-        Minv = np.diag([1 / M_POS] * 3 + [1 / M_ROT] * 3)
+        if "imp" in ref:        # a full diagonal impedance (M, B, K), 6 values each, e.g. Lee's Table II
+            Mdiag, Bdiag, Kdiag = (np.asarray(v, dtype=float) for v in ref["imp"])   # (checks/replication_experiment.py)
+            K, Bd, Minv = np.diag(Kdiag), np.diag(Bdiag), np.diag(1.0 / Mdiag)
+        else:                   # teleoperation: M_POS, M_ROT and critical damping for the stiffness given
+            Kp = ref.get("K_pos", K_POS * np.eye(3))
+            Ko = ref.get("K_rot", K_ROT * np.eye(3))
+            K = np.block([[Kp, np.zeros((3, 3))], [np.zeros((3, 3)), Ko]])
+            Bd = 2.0 * np.block([[np.sqrt(M_POS) * sqrtm_psd(Kp), np.zeros((3, 3))],
+                                 [np.zeros((3, 3)), np.sqrt(M_ROT) * sqrtm_psd(Ko)]])
+            Minv = np.diag([1 / M_POS] * 3 + [1 / M_ROT] * 3)
         e = np.concatenate([ref["p"] - pR, rot_error(ref["R"], RR)])
         xd_d = np.concatenate([ref["dp"], ref["w"]])
         xdd_d = np.concatenate([ref["ddp"], ref["dw"]])

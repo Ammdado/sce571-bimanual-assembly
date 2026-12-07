@@ -1,6 +1,6 @@
 # SCE571 Group 4, scenario 6: project brief for writing the reports and the presentation
 
-Last updated 2026-12-06. Team repo: `Ammdado/sce571-bimanual-assembly` (private). File paths below are relative to the repo root.
+Last updated 2026-12-07. Team repo: `Ammdado/sce571-bimanual-assembly` (private). File paths below are relative to the repo root.
 
 This brief covers the whole project:
 - the course requirements;
@@ -38,7 +38,7 @@ SCE571 Robot Dynamics and Control, KFUPM, first semester 2026/2027, instructor D
 | 1 | Team and scenario selection | 5 | 0% | done: scenario 6 |
 | 2 | Report v1: literature review | 7 | 5% | revised report sent to the instructor on 3 Nov 2026 (`reports/SCE571_Phase2_Report_Scenario6.pdf`) |
 | 3 | Report v2: scenario, baseline, pilot | 9 | 5% | package built 7 Nov (`reports/SCE571_Group4_Phase3_Report.pdf`). The repo README (7 Nov) says it was submitted, but the project notes still list the upload as open: confirm with the team |
-| 4 | Report v3: controller design and validation | 13 | 10% | controller implemented and tested 5–6 Dec; report not written |
+| 4 | Report v3: controller design and validation | 13 | 10% | controller implemented and tested 5–6 Dec; replication experiment and statement done 6 Dec; report not written |
 | 5 | Report v4 + presentation: user study | 17 | 5% | not started |
 
 **Bonus (2.5%).** For work that "extends the literature-based project in a meaningful and testable way", for example by introducing shared autonomy. It "must be clearly distinguished from the reproduced method and supported by an experiment against the replication and baseline."
@@ -108,14 +108,15 @@ $$
 - **Condition on $\bar M$:** the TDE error stays bounded if the eigenvalues of $I - M^{-1}\bar M$ lie inside the unit circle (Lee Sec. III-C and appendix, as summarized in explainer 8.5).
 
 ### 3.2 How Lee et al. validated it
-Taken from the paper's text. **Check each number against the PDF before quoting it.**
+Taken from the paper; Tables II and III and the result numbers were checked against the PDF on 2026-12-06.
 - **Hardware:** two 6-DOF industrial robots (Faraman-AC2 and Faraman-AT2), an ATI Gamma force/torque sensor on the reference robot, sampling period 2 ms.
 - **Task:** the tool robot writes "JOY" on a plate held by the reference robot, which involves contact, non-contact and the transitions between them. The relative trajectory has 27 segments, each a fifth-order polynomial.
-- **Impedance:** stiff and critically damped in the writing plane; compliant and overdamped along the plate normal $Z_R$. Three sets with damping ratios 4, 5 and 6 along $Z_R$; desired stiffness along $Z_R$ 600 N/m.
+- **Impedance (Table II):** $M_{Rd} = 10\,I_6$ in all three sets. Along the plate normal $Z_R$: $B = 620, 700, 760$ and $K = 600, 500, 400$ N/m for sets 1, 2, 3 (damping ratios 4, 5, 6: compliant and overdamped). The other five axes: $B = 200$, $K = 1000$ (critically damped, stiff). The legends of their Figs. 13–15 give $B = 710$ for set 2, against 700 in Table II.
 - **Results:**
-  - realized relative stiffness along $Z_R$ of 595.62 N/m, against the desired 600 N/m (0.73% error), and 1.02% and 1.35% errors for sets 2 and 3;
-  - rms of the relative impedance error norm (their eq. 17) of 0.397 N for set 1;
-  - rms tracking errors in their Table III, good except along $Z_R$;
+  - realized relative stiffness along $Z_R$ in steady contact (windows $t$ = 8–10, 16–22, 30–40, 48–52, 58–60 s): 595.62 N/m against 600 (0.73%), 505.10 against 500 (1.02%), 405.4 against 400 (1.35%);
+  - rms of the relative impedance error norm along $Z_R$ (their eq. 17): 0.397, 0.419 and 0.441 N for sets 1, 2, 3, with peaks of about 4–5 N at each impact (Figs. 11, 14);
+  - contact force along $Z_R$ about 13 N steady for set 1, with peaks near 30 N at each impact (Fig. 12);
+  - rms tracking errors (Table III, set 1): $X_R$ 0.9 mm, $Y_R$ 0.1 mm, $Z_R$ 16.0 mm; $\alpha_R$ 0.0015°, $\beta_R$ 0.0034°, $\gamma_R$ 0.0007°. The large $Z_R$ error is by design: the reference goes past the plate to keep contact;
   - $\Gamma = 50$ on every axis.
 
 ### 3.3 Mapping the paper onto our setup
@@ -137,12 +138,13 @@ Taken from the paper's text. **Check each number against the PDF before quoting 
   - it is stable in holding, in tracking a relative reference and in contact;
   - it tracks the button move's relative reference closely: the planes coincide within 0.01° and 0.01 mm at all 25 start pairs;
   - it completes insertions driven by the scripted operator.
-- **Not yet measured:**
-  - Lee's main quantitative result, the realized relative stiffness against the desired one in steady contact;
-  - the relative impedance error norm (eq. 17);
-  - rms tracking errors.
+- **Measured on 2026-12-06 (the replication experiment, Section 7.5):** Lee's impedance test, repeated in our scene with their Table II settings:
+  - the realized stiffness;
+  - the impedance error along $Z_R$;
+  - the rms tracking errors;
+  - the effect of the damping ratio.
 
-  The experiment for this is item 1 of Section 9. Until it is run, the report must not claim that the impedance was reproduced quantitatively.
+  The replication statement is written: `docs/REPLICATION_STATEMENT.md`. Use its claims and its caveats as they are. In particular, the exact stiffness match is expected in simulation and must not be presented as beating Lee's 0.7–1.35 %.
 
 ---
 
@@ -326,13 +328,14 @@ Button numbers follow pygame's PS4 layout. **They have not yet been confirmed on
 There is no gripper command: the grasps are constraints, fixed for the whole trial. There is no clutch either. Mode switching is the Options button, and the coincide and insert buttons are the shared-control triggers.
 
 ### 5.9 Hand cameras (added 2026-12-06; `scripts/hand_cameras.py`)
-- **Window:** with `--gui`, an OpenCV window shows one camera per hand side by side (socket hand left, peg hand right); `--no-cams` turns it off.
+- **Window:** with `--gui`, an OpenCV window shows one camera per hand, stacked (socket hand on top, peg hand below); `--no-cams` turns it off. On Windows the PyBullet window and the camera window are placed at the start to fill the screen: the 3D view on the left, the camera column on the right at full height (`scripts/window_layout.py`; screenshot `docs/figures/operator-screen.png`).
 - **Mount:** each camera is fixed to its hand's EE frame at $(0, \pm 0.14, 0)$ m, aimed at $(0, 0, 0.10)$ m, with an 80° vertical field of view and image up along EE $x$.
 - **View:** both cameras look at the common plane from the same side after the button. The left stick then moves the peg up/down and left/right in the socket camera's image.
 - **Not blocked:** the cameras sit off the pad plane, so a grasp angle never puts a part in front of its own camera.
-- **Frame rate:** at most 15 frames/s, and fewer if rendering would take more than 20% of the wall time.
+- **Frame rate:** each camera renders 320 × 240, scaled to the window. At most 15 frames/s, and fewer if rendering would take more than 20% of the wall time. In the GUI this came to about 7 frames/s in the small side-by-side window and about 5 frames/s (37 ms per frame) in the full-height column.
+- **Speed cost (2026-12-06, scripted 12.9 s trial, main-view shadows off):** 25.7 s of wall time without the cameras and 39.4 s with them. The GUI runs slower than real time either way: every PyBullet call goes through the window's thread, while headless a step takes 0.6–0.7 ms.
 - **Not used by the controller.** For the study, keep the camera window the same (on or off) in every condition.
-- **Figures:** `docs/figures/hand-cameras-ALIGN.png` and `docs/figures/hand-cameras-INSERT.png` (tilts (45°, −45°), grasp angles (15°, −30°)).
+- **Figures:** `docs/figures/hand-cameras-ALIGN.png` and `docs/figures/hand-cameras-INSERT.png` (tilts (45°, −45°), grasp angles (15°, −30°); stacked views, the socket camera on top) and `docs/figures/operator-screen.png` (the whole screen during a scripted run).
 
 ### 5.10 Every adaptation from Lee 2014 (for the report's adaptation table)
 1. **Robots:** two 7-DOF Pandas (8 redundant DOF) instead of two 6-DOF arms. $L$ = 1 ms instead of 2 ms.
@@ -403,6 +406,9 @@ There is no gripper command: the grasps are constraints, fixed for the whole tri
 - **6 Dec: hand cameras.** The mount was chosen from rendered views:
   - closer to the plane (7 cm), the camera's own finger filled a third of the image;
   - with a 70° field of view, a peg held at 60° put the socket outside the peg camera's frame.
+- **6 Dec: replication experiment.**
+  - The first version brought the peg onto the socket floor at 35 mm/s: the impact reached 12.8 N and the peg moved 4.1 mm in the hand. The approach was slowed to about 9 mm/s.
+  - Two of the tilt pairs first chosen ended in the same arm posture as (0, 0) after the coincide button, so two clearly different ones were added.
 
 ---
 
@@ -469,6 +475,38 @@ One team member ran 36 trials with the pad on 5 Dec, while the code was changing
 - **The insert mode was used in only 1 of 36 trials.** The operator pushed the peg in from ALIGN, where the 5 N cap of the insertion fixture does not apply.
 - **Contact forces:** among trials with contact, the peak ranged from 13.9 to 104.6 N (median 21.5 N), well above the scripted runs (at most 12.4 N). Lost grasps are the main failure.
 
+### 7.5 Replication experiment (2026-12-06; `checks/replication_experiment.py`, data in `data/replication/`)
+
+Lee's impedance test in our scene:
+- the socket floor plays the plate and the peg's end face the pen;
+- Lee's Table II sets 1–3 and $\Gamma = 50$;
+- 5 contact phases per run, each holding the peg 10 mm past the floor;
+- in-plane moves made out of contact.
+
+There were 18 runs: 3 sets at 6 tilt pairs. Four arm configurations are distinct; (45, −45) and (90, −90) end in the same posture as (0, 0) and give the same numbers.
+
+| Measure | Lee et al. | Ours (range over the 4 configurations) |
+|---|---|---|
+| realized stiffness, sets 1 / 2 / 3 (N/m) | 595.62 / 505.10 / 405.4 | 600.00 / 500.00 / 400.00 (within 0.002) |
+| rms impedance error, whole test (N) | 0.397 / 0.419 / 0.441 | 0.28–0.30 / 0.31–0.34 / 0.31–0.36 |
+| rms impedance error, steady contact (N) | not reported | 0.01–0.03 |
+| peak impedance error at impacts (N) | about 4–5 (read from a figure) | 17–26 |
+| peak contact force (N) | about 30 for set 1 (read from a figure) | 9.8–12.0 |
+| rms tracking $X_R$ / $Y_R$ / $Z_R$, set 1 (mm) | 0.9 / 0.1 / 16.0 | 0.04–0.06 / 0.01–0.05 / 5.9 |
+
+Other results:
+- **Overshoot after lift-off** (tilts (0, 0)): 1.67, 2.66 and 3.76 mm for damping ratios 4, 5 and 6. This is the same order Lee reports.
+- **Grasps:** none lost in the 180 contact transitions. Slip in the hand was at most 0.1 mm for the peg and 0.6 mm for the socket.
+- **TDE condition:** the spectral radius was at most 0.973.
+- **Figures:** `docs/figures/replication-run.png` and `replication-cycle.png`.
+
+Caveats, all in the statement:
+- the exact stiffness is expected in simulation (exact $f_R$, plus IVF integral action);
+- the forces are lower (grasp limit 10 N per axis);
+- the approach is slower (impact force is about $B$ times the speed);
+- there is no writing in contact;
+- Lee's eq. 17 sign, and $B$ = 700 vs 710 for set 2.
+
 ---
 
 ## 8. Logged data: the trial CSV (data dictionary)
@@ -505,9 +543,7 @@ Not yet logged, and needed for a user study: participant ID, trial number, pract
 
 In rough order of importance for the remaining deliverables.
 
-1. **Replication experiment (Phase 4 replication statement).** Lee's headline result is the realized relative stiffness at steady contact, against the desired value, plus the impedance error norm (their eq. 17). We have not measured either.
-   - A scripted experiment can do it: hold the peg against a surface (the socket floor or rim) with a known reference offset, at two or three impedance settings.
-   - Then compare $f_R\cdot n$ with $K(x_{Rd} - x_R)$, and add the rms tracking error of the button move.
+1. **Replication experiment: done 2026-12-06** (Section 7.5, statement in `docs/REPLICATION_STATEMENT.md`). Still open: a version with measurement noise or a filtered $f_R$, if the team wants to show the effect of sensor error.
 2. **Baseline comparison under matched conditions.** Shared vs full teleop at the same tilt and grasp-angle cases, with plots and tables. Full teleop has no scripted operator, so this needs people. The user-study trials can serve as this data.
 3. **Ablations.** Start conditions are covered by the sweeps in Section 7.3, but nothing is plotted. Candidates the course lists:
    - IVF off ($\Gamma = 0$);
@@ -533,7 +569,9 @@ In rough order of importance for the remaining deliverables.
 9. **Confirm on the real pad and GUI:**
    - the button numbers (`python controller_test_ps5.py --duration 10`);
    - the stick and rotation directions;
-   - the hand cameras' cost in the GUI (printed at the end of a run).
+   - whether the camera views are worth their cost: the GUI trial runs at about half of real time without them and one third with them.
+
+   For the study, the time limit and the reported times are simulated time, so this slowness does not change the measures. It does change how the task feels, so keep it the same in every condition.
 10. **Slip check carried over from Phase 3.** The 12 N constraint-force rule misses single-axis overloads. The roadmap asked for a flag based on how far the part drifts in the hand; the drift columns in the CSV already measure that drift.
 11. **Points the report must state:**
     - "grasp lost" now means 20 ms over 12 N, and the Phase 3 pilot used one step;
@@ -556,7 +594,7 @@ In rough order of importance for the remaining deliverables.
 4. **Shared-control layer**, clearly separated as our extension: the DOF split, the state machine, the button move, the operator reference and the insertion fixture.
 5. **Operator interface:** the mapping table, rumble, mode switching, the hand cameras.
 6. **Validation:**
-   - (a) replication evidence: the stiffness experiment [TODO, Section 9.1];
+   - (a) replication evidence: the impedance test (Section 7.5);
    - (b) verification checks (Section 7.1);
    - (c) scripted trials across start conditions (Section 7.2);
    - (d) robustness sweeps (Section 7.3);
@@ -566,7 +604,7 @@ In rough order of importance for the remaining deliverables.
    - grasp loss from high contact forces;
    - simulator artefacts (the grasp spike, the per-axis constraint cap);
    - the scripted operator's ground-truth access.
-8. **Replication statement:** which behaviours were reproduced and with what evidence (Section 3.4), and what was not measured.
+8. **Replication statement:** use `docs/REPLICATION_STATEMENT.md` (what was reproduced, with numbers; what differs and why; what was not tested).
 9. **Plan for Phase 5.**
 
 ### 10.2 Report v4 (Phase 5)
@@ -595,12 +633,12 @@ Built on v3, adding:
   - `docs/figures/2026-12-03-tilt90.png`: the 90° tilt case; start, the button at 0.8 m (out of reach) and at 0.3 m (reachable);
   - `docs/figures/hand-cameras-ALIGN.png` and `-INSERT.png`;
   - `docs/figures/architecture-diagram.png`: the block diagram of Section 5.1, rendered;
+  - `docs/figures/replication-run.png` and `replication-cycle.png`: the replication experiment (tip height, contact force and impedance error for sets 1–3, as Lee's Figs. 13–15);
+  - `docs/figures/operator-screen.png`: the whole screen during a scripted run (3D view and the stacked camera column);
   - the scene figure in the Phase 3 report.
 - **To make:**
   - a state-machine diagram;
   - a 5×5 grid of the tilt-pair results;
-  - a screenshot of the current GUI;
-  - the stiffness-experiment plot [after 9.1];
   - the baseline and study plots [after 9.2 and 9.6].
 
 ---
@@ -620,6 +658,7 @@ Built on v3, adding:
 | `scripts/teleop.py` | button constants, stick mappings, full-teleop rates with L2/R2, pose-target integrator |
 | `scripts/scene.py` | the scene, start tilts, grasp angles, start-pose IK |
 | `scripts/hand_cameras.py` | the two hand cameras and their window |
+| `scripts/window_layout.py` | places the 3D view and the camera window to fill the screen (Windows only) |
 | `scripts/scripted_pad.py` | the scripted operator for headless tests (reads ground truth) |
 | `scripts/metrics.py` | success rule and per-trial measures, CSV logging |
 | `scripts/robot.py` | Panda indices, torque limits, `read_state`, `tool_gravity` |
@@ -628,6 +667,8 @@ Built on v3, adding:
 | `docs/references.bib` | the 32 verified references |
 | `docs/figures/` | figures for the reports |
 | `data/informal_gamepad_tries_2026-12-05.csv` | the informal tries of Section 7.4 |
+| `data/replication/` | the replication experiment (Section 7.5): `summary.csv` (one row per run), 100 Hz traces, the run commands |
+| `docs/REPLICATION_STATEMENT.md` | the replication statement for report v3 |
 | `pilot_results.csv` | the Phase 3 pilot trials (the report used the first 10) |
 | `reports/` | the Phase 2 and Phase 3 reports |
 | `README.md` | install (conda), run, controls, known issues |

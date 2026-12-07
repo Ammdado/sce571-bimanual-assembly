@@ -39,6 +39,9 @@ def build_scene(gui, tilts=(0.0, 0.0), grasp_angles=(0.0, 0.0)):
         for flag in (p.COV_ENABLE_GUI, p.COV_ENABLE_RGB_BUFFER_PREVIEW, p.COV_ENABLE_DEPTH_BUFFER_PREVIEW,
                      p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW):
             p.configureDebugVisualizer(flag, 0)
+        # No shadows: they slow every step in the GUI. A scripted 12.9 s trial took 36.1 s of wall time with them and
+        # 25.7 s without (54.6 s and 37.2 s with the hand cameras on), measured 2026-12-06.
+        p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 0)
     p.setAdditionalSearchPath(pybullet_data.getDataPath())   # folder with plane.urdf, table/, franka_panda/
     p.setGravity(0, 0, -9.81)
     p.setTimeStep(DT)

@@ -6,6 +6,8 @@ A reference is a dict:
     wA, dwA                optional angular velocity and acceleration of RA (world), when A turns (button move)
     center                 optional: pull the joints towards mid-range in the null space (PLANES, ALIGN, INSERT)
     K_pos, K_rot           optional 3x3 stiffness of the relative impedance (A's frame), for the insertion fixture
+    imp                    optional (M, B, K): the whole relative impedance as three 6-vectors (diagonals), replacing
+                           the defaults; used by checks/replication_experiment.py for Lee's Table II
 Three sources fill it: hold() (START), ButtonMove (PLANES) and OperatorRef (ALIGN, INSERT).
 """
 import numpy as np
