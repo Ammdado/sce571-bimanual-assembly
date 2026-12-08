@@ -21,8 +21,8 @@ V_MAX, W_MAX = 0.08, 0.4                     # peak speeds of the button move (m
 T_MIN = 1.0                                  # shortest button move (s)
 
 # Operator (ALIGN, INSERT)
-OP_SPEED = 0.10                              # in-plane speed at full stick (m/s), as teleop.PAD_SPEED
-OP_TURN = 0.4                                # rotation speed about the plane normal at full stick (rad/s)
+OP_SPEED = 0.08                              # in-plane speed at full stick (m/s), as teleop.PAD_SPEED; 0.10 until 2026-12-08
+OP_TURN = 0.32                               # rotation speed about the plane normal at full stick (rad/s); 0.4 until 2026-12-08
 E_MAX = 0.05                                 # the reference may lead the hand by at most this (m), as teleop.E_MAX
 E_ROT = 0.2                                  # ... and by this angle about the normal (rad)
 TURN_SHARE_A = 0.5                           # share of the operator's in-plane turn taken by the socket hand A (turning

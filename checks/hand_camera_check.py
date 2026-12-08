@@ -1,8 +1,8 @@
-"""Hand cameras: run a scripted shared trial headless and save both camera views at each state change.
+"""Camera views: run a scripted shared trial headless and save both camera views at each state change.
 
     pixi run python checks/hand_camera_check.py --tilts 45 -45 --grasp-angle 15 -30 --out ../figures/hand-cameras
 
-Saves <out>/<tilts>_<grasp angles>_<n>_<state>.png (socket camera on top, peg camera below) when the trial enters a new state and at the end,
+Saves <out>/<tilts>_<grasp angles>_<n>_<state>.png (hand camera on top, top view below) when the trial enters a new state and at the end,
 and prints the mean render time. Headless it uses the CPU renderer (TinyRenderer), which is slower than the GUI's
 OpenGL renderer and draws without shadows, so the timing here is an upper bound.
 """
@@ -29,6 +29,8 @@ def main():
     ap.add_argument("--script", default="shared")
     ap.add_argument("--seconds", type=float, default=40.0)
     ap.add_argument("--extra", type=float, nargs="*", default=[], help="also save frames at these trial times (s)")
+    ap.add_argument("--axis-lines", action="store_true")
+    ap.add_argument("--hand-cam", choices=["socket", "peg"], default="peg")
     ap.add_argument("--out", default="hand_camera_frames", help="folder for the PNGs (default: hand_camera_frames)")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
@@ -38,7 +40,7 @@ def main():
     ses.settle(1.0)
     metrics = TrialMetrics(tools)
     pad = ScriptedPad(args.script, ses)
-    cams = HandCameras(robots, show=False, renderer=p.ER_TINY_RENDERER)
+    cams = HandCameras(robots, ses.peg, ses.socket, show=False, renderer=p.ER_TINY_RENDERER, axis_lines=args.axis_lines, hand=args.hand_cam)
     tag = f"t{args.tilts[0]:+.0f}{args.tilts[1]:+.0f}_g{args.grasp_angle[0]:+.0f}{args.grasp_angle[1]:+.0f}"
     saved, n, last_state, extra = [], 0, None, sorted(args.extra)
     times = []

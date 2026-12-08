@@ -27,7 +27,7 @@ def stick_rate(axes, buttons):
             "right":np.array([-dz[3],-dz[2],1 if buttons[3] else -1 if buttons[0] else 0])}   # stick up = away (+x), stick right = right (-y)
 
 
-PAD_SPEED = 0.10    # hand-target speed at full stick deflection (m/s)
+PAD_SPEED = 0.08    # hand-target speed at full stick deflection (m/s); 0.10 until 2026-12-08 (and in the pilot)
 E_MAX = 0.05        # the target may lead the hand by at most this much (m); stops target windup
 
 def update_target(target,states,name,inputs):
@@ -40,7 +40,7 @@ def update_target(target,states,name,inputs):
 
 
 # ---------- full teleop: 12 DOF, L2 / R2 switch a hand from translation to rotation ----------
-TURN_SPEED = 0.5    # hand rotation speed at full deflection (rad/s)
+TURN_SPEED = 0.4    # hand rotation speed at full deflection (rad/s); 0.5 until 2026-12-08
 E_ROT_MAX = 0.3     # the target orientation may lead the hand by at most this angle (rad)
 
 
@@ -53,25 +53,30 @@ def full_rates(axes, buttons):
     """Per hand (linear rate, angular rate), each a 3-vector at full deflection = 1.
 
     Without its trigger, a hand's three inputs (stick_rate) move it in world x, y, z as before.
-    With its trigger held (L2 for the left hand, R2 for the right), the same three inputs turn it about its own
-    x, y, z axes instead (stick up/down -> EE x, stick left/right -> EE y, D-pad or Triangle/Cross -> EE z).
+    With its trigger held (L2 for the left hand, R2 for the right), the same three inputs turn it in place about the
+    world axes instead: stick up/down -> z, stick left/right -> x, D-pad or Triangle/Cross -> y (2026-12-08).
+    Stick up moves the fingertips away from the operator (up in the top view, as in shared mode) when the hands face
+    each other, so its sign is opposite for the two hands (left +z, right -z). Stick right turns the hand clockwise
+    in the main view (+x). D-pad up and Triangle tip the hand's upper side away from the operator (+y).
+    Before 2026-12-08 these were the hand's own axes; changed after the first user trials.
     """
     u = stick_rate(axes, buttons)
     held = dict(zip(("left", "right"), triggers(axes)))
     zero = np.zeros(3)
-    return {name: (zero, u[name]) if held[name] else (u[name], zero) for name in ("left", "right")}
+    turn = {name: np.array([-v[1], v[2], v[0] if name == "left" else -v[0]]) for name, v in u.items()}
+    return {name: (zero, turn[name]) if held[name] else (u[name], zero) for name in ("left", "right")}
 
 
 def update_pose_target(target, state, lin_rate, ang_rate):
-    """Integrate one hand's target pose [x_d, R_d]: linear rate in world axes, angular rate about the target's own
-    axes (R_d <- R_d exp(w dt)). Both leads are capped (E_MAX, E_ROT_MAX) so the target can't wind up."""
+    """Integrate one hand's target pose [x_d, R_d]: linear and angular rate in world axes. The hand turns
+    about its own grasp point: R_d <- exp(w dt) R_d. Both leads are capped (E_MAX, E_ROT_MAX) so the target can't wind up."""
     x_d, R_d = target
     x_d = x_d + PAD_SPEED * DT * lin_rate
     lead = x_d - state["x"]
     if np.linalg.norm(lead) > E_MAX:
         x_d = state["x"] + E_MAX * lead / np.linalg.norm(lead)
     if np.any(ang_rate):
-        R_d = R_d @ Rot.from_rotvec(TURN_SPEED * DT * ang_rate).as_matrix()
+        R_d = Rot.from_rotvec(TURN_SPEED * DT * ang_rate).as_matrix() @ R_d
     err = Rot.from_matrix(state["R"].T @ R_d).as_rotvec()          # hand -> target, hand frame
     ang = np.linalg.norm(err)
     if ang > E_ROT_MAX:
@@ -83,9 +88,10 @@ def update_pose_target(target, state, lin_rate, ang_rate):
 def shared_rates(axes):
     """(vx, vz, w) at full deflection = 1, in the socket hand's in-plane axes (explainer 4.4):
     left stick up/down -> along A's x (world x, away from the camera), left stick right/left -> along A's
-    approach axis z (B away from / toward A), right stick right/left -> rotation of B about the plane normal."""
+    approach axis z (B away from / toward A), right stick up/down -> rotation of B about the plane normal: stick up
+    moves the peg's tip (and the socket's opening, both hands turn) up in the top view. Left/right until 2026-12-08."""
     dz = [0.0 if abs(a) < DEADZONE else a for a in axes]
-    return np.array([-dz[1], dz[0], dz[2]])
+    return np.array([-dz[1], dz[0], dz[3]])
 
 
 class ButtonEdges:

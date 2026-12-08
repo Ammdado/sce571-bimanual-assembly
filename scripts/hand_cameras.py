@@ -1,28 +1,20 @@
-"""Eye-in-hand cameras: one on each hand, shown one above the other in an OpenCV window (added 2026-12-06, user's
-request; stacked instead of side by side the same day, also on request: the socket hand's camera on top).
+"""The two small camera views beside the main view, one above the other in an OpenCV window.
 
-Each camera is fixed to its hand's EE frame (panda_grasptarget, between the fingertips) and moves with the hand:
-- It sits MOUNT_Y out along the finger-closing axis y, level with the fingertips (a bracket at the side of the
-  hand, just past its edge). Being off the pad plane, it is never blocked by its own part: a grasp angle turns
-  the part about y, inside the plane.
-- It looks at the point AIM_Z out along the hand's approach axis z, so it sees the common plane from the side:
-  its own part at one edge, the other part coming in. Mount and field of view were picked 2026-12-06 from
-  rendered views (checks/hand_camera_check.py): closer to the plane the camera's own finger filled a third of the
-  image; with a narrower view, a peg held at 60 deg put the socket outside the peg camera's frame.
-- The socket hand's camera is on its +y side and the peg hand's on its -y side. After the coincide button the
-  hands face each other with opposite y axes, so both cameras look from the same side of the common plane.
-- Image up is the hand's x axis. In ALIGN the left stick then moves the peg up/down and left/right in the socket
-  camera's image (and the socket the opposite way in the peg camera's image).
+Changed 2026-12-08 after the first user trials (before: one fixed camera on each hand, added 2026-12-06):
+- Hand camera (top): mounted beside one hand, always turned to the other hand's grasp point. On the peg hand by default:
+  from there it looks into the hole, while from the socket hand the hole faces away. It sits a little behind the
+  fingertips (MOUNT), so its own tool stays in view. Image up is the hand's x axis.
+- Top view (bottom, replaces the second hand camera): always in the middle plane between the two hands, the plane that
+  cuts the line between them in half at right angles. The camera direction is (line from socket hand to peg hand) x
+  (world x). With level hands that is straight down. After the coincide button it looks straight at the common pad
+  plane at every start tilt, because all tilts are about world x. Image up is world x, the socket hand is on the left
+  and the peg hand on the right, as in the main view. It zooms in as the hands come together.
+  It cannot show an offset along its own viewing direction (height, for level hands): use the other views for that.
+- Axis lines (off by default): a line through the centre of each tool, drawn in the top view only. They give the operator
+  the tools' true directions. The controller still does not know them.
 
-Rendering costs wall time, so a frame is drawn at most FPS times a second, and less often if rendering would take
-more than MAX_SHARE of the wall time (the trial loop runs in real time and only sleeps while it is ahead).
-The window is sized by scripts/window_layout.py to the screen's full height, and each frame is scaled up to the
-window (the cameras still render 320 x 240 each; rendering more pixels costs more time, see below).
-Measured in the GUI on 2026-12-06 (scripted 12.9 s trial, shadows off): a pair of 320 x 240 images takes about 28 ms,
-so about 7 frames a second; the trial took 39.4 s of wall time with the cameras and 25.7 s without (37.2 s with
-400 x 300 images at about 5 frames a second). A 10 % share gave 35.9 s at under 3 frames a second, so 20 % stays.
-The course's vision scripts show their cameras the same way (cv2.imshow + waitKey). OpenCV, not pygame: an
-SDL (pygame) window would stop the pad from working whenever another window has the focus.
+The views are drawn in the display process (scripts/display.py), so they don't slow the robot down.
+OpenCV, not pygame: an SDL (pygame) window would stop the pad from working whenever another window has the focus.
 """
 import time
 
@@ -32,69 +24,116 @@ import pybullet as p
 
 from scripts.robot import EE_LINK
 
-WIDTH, HEIGHT = 320, 240        # pixels per camera (the window can be enlarged; the image scales)
-FOV = 80.0                      # vertical field of view (deg)
+WIDTH, HEIGHT = 480, 360        # pixels per camera (the image is scaled to the window)
 NEAR, FAR = 0.01, 3.0           # clipping distances (m)
-MOUNT_Y = 0.14                  # camera offset beside the finger pads, along EE y (m)
-MOUNT_Z = 0.0                   # and along EE z: level with the fingertips (m)
-AIM_Z = 0.10                    # aim point on the hand's approach axis (m)
+HAND_FOV = 55.0                 # hand camera: vertical field of view (deg)
+MOUNT = (0.0, 0.15, -0.05)      # hand camera in the EE frame (m); y is mirrored on the peg hand
+TOP_FOV = 30.0                  # top view: vertical field of view (deg); narrow, so little perspective distortion
+TOP_MARGIN = 0.12               # top view: image width = distance between the hands + this (m) ...
+TOP_WIDTH = (0.22, 0.60)        # ... within these limits (m)
+TOP_CUT = 0.12                  # top view: anything more than this above the hands is cut away, so an arm can't block it (m)
 FPS = 15.0                      # most frames per second
-MAX_SHARE = 0.2                 # most share of wall time spent rendering
-WINDOW = "Hand cameras"
+MAX_SHARE = 0.5                 # most share of the display process's time spent on these views
+WINDOW = "Cameras"
 SEP = 4                         # rows between the two images
 ASPECT = WIDTH / (2 * HEIGHT + SEP)     # width / height of the window's image
+TEXT = 0.67                     # text size in a 560 px wide window: about font size 20 (0.27 was unreadable)
+AXIS_LENGTH = 0.40              # axis lines: length on each side of the tool's centre (m)
+AXIS_COLORS = ((0, 110, 0), (0, 0, 190))     # socket, peg (BGR)
 
 
-def _text(img, text, org, scale, color):
-    """Text with a white outline, readable on any background."""
-    thick = max(1, round(scale / 0.6))
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, (255, 255, 255), thick + 1, cv2.LINE_AA)
-    cv2.putText(img, text, org, cv2.FONT_HERSHEY_SIMPLEX, scale, color, thick, cv2.LINE_AA)
-
-
-def hand_view(robot, side):
-    """View matrix of the camera on `robot`'s hand; side = +1 (on the hand's +y side) or -1."""
+def ee_pose(robot):
     ls = p.getLinkState(robot, EE_LINK, computeForwardKinematics=True)
-    pos, Rm = np.array(ls[4]), np.array(p.getMatrixFromQuaternion(ls[5])).reshape(3, 3)
-    eye = pos + Rm @ np.array([0.0, side * MOUNT_Y, MOUNT_Z])
-    target = pos + Rm @ np.array([0.0, 0.0, AIM_Z])
-    return p.computeViewMatrix(eye.tolist(), target.tolist(), Rm[:, 0].tolist())
+    return np.array(ls[4]), np.array(p.getMatrixFromQuaternion(ls[5])).reshape(3, 3)
+
+
+def hand_view(robot, other, side):
+    """(view matrix, near clipping distance) of the camera beside `robot`'s hand, turned to the other hand;
+    side = +1 (on the EE +y side) or -1."""
+    pos, Rm = ee_pose(robot)
+    eye = pos + Rm @ np.array([MOUNT[0], side * MOUNT[1], MOUNT[2]])
+    return p.computeViewMatrix(eye.tolist(), ee_pose(other)[0].tolist(), Rm[:, 0].tolist()), NEAR
+
+
+def top_view(left, right):
+    """(view matrix, near clipping distance) of the camera in the middle plane between the hands."""
+    a, b = ee_pose(left)[0], ee_pose(right)[0]
+    line = b - a
+    up = np.cross(line, [1.0, 0.0, 0.0])                     # at right angles to the line and to world x
+    up = up / np.linalg.norm(up) if np.linalg.norm(up) > 1e-3 else np.array([0.0, 0.0, 1.0])
+    width = np.clip(np.linalg.norm(line) + TOP_MARGIN, *TOP_WIDTH)
+    dist = width / (2 * np.tan(np.radians(TOP_FOV / 2)) * WIDTH / HEIGHT)
+    mid = (a + b) / 2
+    return p.computeViewMatrix((mid + dist * up).tolist(), mid.tolist(), [1.0, 0.0, 0.0]), max(NEAR, dist - TOP_CUT)
+
+
+def draw_axis(img, body, view, proj, color):
+    """Line through the body's centre along its own z axis, clipped to what is in front of the camera."""
+    pos, quat = p.getBasePositionAndOrientation(body)
+    z = np.array(p.getMatrixFromQuaternion(quat)).reshape(3, 3)[:, 2]
+    M = np.reshape(proj, (4, 4)).T @ np.reshape(view, (4, 4)).T
+    a, b = (M @ np.append(np.array(pos) + s * AXIS_LENGTH * z, 1.0) for s in (-1, 1))
+    if max(a[3], b[3]) <= NEAR:
+        return
+    if a[3] < NEAR:
+        a = a + (b - a) * (NEAR - a[3]) / (b[3] - a[3])
+    if b[3] < NEAR:
+        b = b + (a - b) * (NEAR - b[3]) / (a[3] - b[3])
+    h, w = img.shape[:2]
+    pts = [(int(np.clip((c[0] / c[3] + 1) * w / 2, -20000, 20000)), int(np.clip((1 - c[1] / c[3]) * h / 2, -20000, 20000))) for c in (a, b)]
+    cv2.line(img, *pts, color, max(1, round(w / 400)), cv2.LINE_AA)
+
+
+def put_text(img, text, at, size):
+    """Dark text with a light edge, readable on the table and on the floor."""
+    cv2.putText(img, text, at, cv2.FONT_HERSHEY_SIMPLEX, size, (235, 235, 235), 5, cv2.LINE_AA)
+    cv2.putText(img, text, at, cv2.FONT_HERSHEY_SIMPLEX, size, (30, 30, 30), 2, cv2.LINE_AA)
 
 
 class HandCameras:
-    def __init__(self, robots, show=True, renderer=None):
+    def __init__(self, robots, peg, socket, show=True, renderer=None, axis_lines=False, hand="peg"):
         """robots: {"left": socket arm, "right": peg arm}. show=False only renders (for checks and figures).
-        renderer: default hardware OpenGL (needs the GUI); pass p.ER_TINY_RENDERER when headless."""
-        self.cams = [("socket hand (left)", robots["left"], +1), ("peg hand (right)", robots["right"], -1)]
-        self.proj = p.computeProjectionMatrixFOV(FOV, WIDTH / HEIGHT, NEAR, FAR)
+        renderer: default hardware OpenGL (needs the GUI); pass p.ER_TINY_RENDERER when headless.
+        hand: which hand carries the hand camera, "socket" or "peg"."""
+        left, right = robots["left"], robots["right"]
+        carrier = (left, right, +1) if hand == "socket" else (right, left, -1)
+        self.views = [(f"{hand} hand camera", lambda: hand_view(*carrier), HAND_FOV),
+                      ("top view", lambda: top_view(left, right), TOP_FOV)]
+        self.tools = (socket, peg)
+        self.axis_lines = axis_lines
         self.renderer = p.ER_BULLET_HARDWARE_OPENGL if renderer is None else renderer
         self.show = show
-        self.next_time, self.frames, self.render_time = 0.0, 0, 0.0
+        self.next_time, self.frames = 0.0, 0
         if show:
             cv2.namedWindow(WINDOW, cv2.WINDOW_NORMAL)       # resizable; the image scales with the window
             cv2.resizeWindow(WINDOW, WIDTH, 2 * HEIGHT + SEP)
 
     def grab(self, label=None, size=None):
-        """Both camera images, socket hand on top, peg hand below (BGR), each with its name; label (mode and state)
-        along the bottom. size = (width, height) scales the pair to that size first, so the text stays sharp."""
+        """Both images (BGR), hand camera on top, each with its name; label (mode and state) along the bottom.
+        size = (width, height) scales them to that size first, so lines and text stay sharp."""
+        w, h = size if size is not None else (WIDTH, 2 * HEIGHT + SEP)
+        k = w / 560
+        sep = max(1, round(SEP * k))
+        heights = ((h - sep) // 2, h - sep - (h - sep) // 2)
         imgs = []
-        for name, robot, side in self.cams:
-            _, _, rgba, _, _ = p.getCameraImage(WIDTH, HEIGHT, hand_view(robot, side), self.proj,
-                                                renderer=self.renderer, flags=p.ER_NO_SEGMENTATION_MASK)
-            imgs.append(cv2.cvtColor(np.reshape(np.asarray(rgba, dtype=np.uint8), (HEIGHT, WIDTH, 4)), cv2.COLOR_RGBA2BGR))
-        frame = np.vstack([imgs[0], np.full((SEP, WIDTH, 3), 40, np.uint8), imgs[1]])
-        if size is not None and tuple(size) != (frame.shape[1], frame.shape[0]):
-            frame = cv2.resize(frame, tuple(size), interpolation=cv2.INTER_LINEAR)
-        k = frame.shape[1] / WIDTH                            # text scale
-        lower = round(frame.shape[0] * (HEIGHT + SEP) / (2 * HEIGHT + SEP))       # top of the peg image
-        for (name, _, _), top in zip(self.cams, (0, lower)):
-            _text(frame, name, (round(8 * k), top + round(22 * k)), 0.6 * k, (40, 40, 40))
+        for (name, matrix, fov), height in zip(self.views, heights):
+            view, near = matrix()
+            proj = p.computeProjectionMatrixFOV(fov, WIDTH / HEIGHT, near, FAR)
+            rgba = p.getCameraImage(WIDTH, HEIGHT, view, proj, shadow=1, renderer=self.renderer, flags=p.ER_NO_SEGMENTATION_MASK)[2]
+            img = cv2.cvtColor(np.reshape(np.asarray(rgba, dtype=np.uint8), (HEIGHT, WIDTH, 4)), cv2.COLOR_RGBA2BGR)
+            if (w, height) != (WIDTH, HEIGHT):
+                img = cv2.resize(img, (w, height), interpolation=cv2.INTER_LINEAR)
+            if self.axis_lines and name == "top view":
+                for body, color in zip(self.tools, AXIS_COLORS):
+                    draw_axis(img, body, view, proj, color)
+            put_text(img, name, (round(10 * k), round(24 * k)), TEXT * k)
+            imgs.append(img)
         if label:
-            _text(frame, label, (round(8 * k), frame.shape[0] - round(10 * k)), 0.5 * k, (90, 30, 30))
-        return frame
+            put_text(imgs[1], label, (round(10 * k), heights[1] - round(12 * k)), TEXT * k)
+        return np.vstack([imgs[0], np.full((sep, w, 3), 40, np.uint8), imgs[1]])
 
     def update(self, label=None):
-        """Call once per control step: draws a new frame when one is due. Returns True if it drew one."""
+        """Draws a new frame when one is due. Returns True if it drew one."""
         if not self.show:
             return False
         now = time.perf_counter()
@@ -105,21 +144,11 @@ class HandCameras:
             return False
         try:
             _, _, w, h = cv2.getWindowImageRect(WINDOW)      # draw at the window's size (scripts/window_layout.py
-            size = (w, h) if w > 0 and h > 0 else None        # sizes it to fill the screen's height)
+            size = (w, h) if w > 50 and h > 50 else None      # sizes it to fill the screen's height)
         except cv2.error:
             size = None
         cv2.imshow(WINDOW, self.grab(label, size))
         cv2.waitKey(1)
-        spent = time.perf_counter() - now
         self.frames += 1
-        self.render_time += spent
-        self.next_time = now + max(1.0 / FPS, spent / MAX_SHARE)
+        self.next_time = now + max(1.0 / FPS, (time.perf_counter() - now) / MAX_SHARE)
         return True
-
-    def close(self):
-        if self.frames:
-            print(f"hand cameras: {self.frames} frames, {1000 * self.render_time / self.frames:.1f} ms each on average")
-        try:
-            cv2.destroyWindow(WINDOW)
-        except cv2.error:
-            pass

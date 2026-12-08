@@ -1,10 +1,10 @@
 # Teleoperation on a relative impedance controller: how the pieces fit
 
-> Copied into the team repo on 2026-12-06 from the project notes (written 2026-12-03, implementation notes in section 10). Paths are relative to the repo root. The Lee 2014 PDF is in the team's project folder, not in this repo. For the report, start with `docs/BRIEF_FOR_REPORT_AI.md`.
+> Copied into the team repo from the project notes (written 2026-12-03, implementation notes in section 10; last copied 2026-12-08). Paths are relative to the repo root. The Lee 2014 PDF is in the team's project folder, not in this repo. For the report, start with `docs/BRIEF_FOR_REPORT_AI.md`.
 
 SCE571 bimanual assembly · 2026-12-03 · Answers the two open questions on the whiteboard (how to combine teleoperation with relative control, and how to generate trajectories in the relative frame), plus the start-orientation experiment.
 
-**How to read it.** Section 0 is the short answer and the decisions so far. Section 1 lists the few facts everything rests on. Sections 2 to 6 build the design from them, one step at a time. Section 7 is the experiment, 8 lists corrections to the whiteboard, and 9 gives the implementation order for this week. Section 10 (added 2026-12-05) lists what the implementation corrected or settled. Every item is numbered, so you can ask about it by number.
+**How to read it.** Section 0 is the short answer and the decisions so far. Section 1 lists the few facts everything rests on. Sections 2 to 6 build the design from them, one step at a time. Section 7 is the experiment, 8 lists corrections to the whiteboard, and 9 gives the implementation order for this week. Section 10 (added 2026-12-05) lists what the implementation corrected or settled. Section 11 (added 2026-12-07) describes the two teleoperation modes and the gamepad mapping as built; if you only want to drive the robots, read that one. Section 12 (added 2026-12-07) explains the relative Jacobian again, in twist notation. Every item is numbered, so you can ask about it by number.
 
 Sources: Lee, Chang, Jamisola 2014 (`papers/Lee_2014_RelativeImpedanceDualArm.pdf`); equation numbers below are theirs. "Checked in sim" means it was run on this project's code on 2026-12-03. Everything else is derived here.
 
@@ -118,13 +118,7 @@ The orientation rows of $x_{Rd} - x_R$ are then $-R_R\,e_R$. This equals $\sin\t
 
 **3.1 The discovery.** Look at G1 again. The operator's intent can only enter through $(x_{Rd}, \dot x_{Rd}, \ddot x_{Rd})$. So the question "how do I combine them" becomes "how do I turn stick input into a relative reference". The design is then one pipeline:
 
-```
- stick ──┐
-         ├──► reference generator ──(x_Rd, ẋ_Rd, ẍ_Rd)──► Lee's law (G1) ──► τ (14 joints)
-buttons ─┘    (state machine)                                  ▲
-                                                               │ x_R, ẋ_R, f_R
- rumble ◄───────────────── f_R ◄───────────────────────────────┘
-```
+![Signal flow: the operator's sticks and buttons drive a reference generator, which feeds the relative reference to Lee's law; the law sends torques to the two arms, measurements return to the law, and the contact force drives the rumble](figures/explainer-pipeline.png)
 
 **3.2 Rate integration.** This is the same thing `teleop.py` does now, done once in A's frame instead of once per hand:
 
@@ -332,21 +326,7 @@ Other results:
 
 **Why the tilt axis matters.** The hands sit left and right on the screen (along world $y$). Through the camera, each pad plane appears roughly edge-on, as a line:
 
-```
-0° tilt:        A ━━━━━━━━━━━━━━━━━━━━━━━━━━━━ B     one line through both hands: nothing to move
-
-45° about the camera axis:
-                   ╱                        ╱
-                 A                        B          two parallel planes,
-               ╱                        ╱            28 cm apart along their normal
-
-after the button (planes coincide, hands d apart):
-                                      B
-                                    ╱                B has to climb the slope:
-                                  ╱                  d·sin(tilt) above A
-                                ╱                    (0.21 m for 0.3 m at 45°;
-                              A                       straight above A at 90°)
-```
+![The pad planes seen from the camera: (a) no tilt, one line through both hands; (b) both hands tilted 45 degrees, two parallel planes 28 cm apart; (c) after the button, the planes coincide and B sits 0.21 m higher than A](figures/explainer-tilt-planes.png)
 
 - A tilt about the camera axis rotates each plane about an axis *perpendicular* to the line A–B. Once tilted, the plane through A misses B, so coinciding planes force the hands off their line, up to vertical stacking at $\pm 90^\circ$.
 - At $\pm 90^\circ$ for the socket hand, B lies on A's normal line, so the in-plane direction comes from the edge-case rule in 5.5 (10 of the 25 pairs).
@@ -441,7 +421,7 @@ The design is now code: `run_teleop.py` and the modules it uses. How to run it, 
    - **A cap on the IVF integrator's lead** (0.05 m/s and 0.3 rad/s), as anti-windup.
 5. **Stick mapping (settles 4.4): A's in-plane axes, not the screen.** At a $90^\circ$ tilt the plane is edge-on to the camera, so the screen projection has nothing to project onto.
    - Left stick up/down moves B along A's $x$, and left/right moves it along A's approach axis $z$.
-   - Right stick left/right turns B about the plane's normal.
+   - Right stick up/down turns B about the plane's normal (left/right until 2026-12-08).
 6. **Button move near a half turn (5.5).** Two fixes.
    - **The target.** When B's closing axis must turn by almost $180^\circ$, the axis of the shortest rotation, $b\times\sigma\hat y$, is set by numerical noise. In sim it once gave a target in which the hands did not face each other.
      - The code now first flips B about A's $x$ axis, made perpendicular to $b$; for our tilts that is the camera axis.
@@ -496,8 +476,216 @@ The design is now code: `run_teleop.py` and the modules it uses. How to run it, 
       - Hence $-60^\circ$ to $60^\circ$ for the peg with the socket's $\pm30^\circ$.
 14. **A camera on each hand (your request, 2026-12-06).**
     - With `--gui`, a second window shows one camera per hand (`scripts/hand_cameras.py`; `README.md`). Each camera is fixed to its EE frame at $(0, \pm 0.14, 0)$ m, aimed at $(0, 0, 0.10)$ m, with an $80^\circ$ vertical field of view and image up along the hand's $x$.
-    - The socket camera is on A's $+y$ side and the peg camera on B's $-y$ side. After the button $y_B = -y_A$ (5.5), so both cameras look at the common plane from the same side. In their images, A's $x$ points up and A's $z$ to the right. These are the axes of the left stick in ALIGN (4.4), so a stick motion moves the peg the same way on screen in both views.
+    - The socket camera is on A's $+y$ side and the peg camera on B's $-y$ side. After the button $y_B = -y_A$ (5.5), so both cameras look at the common plane from the same side. In their images, A's $x$ points up and A's $z$ to the right. These are the axes of the left stick in ALIGN (4.4). So in the socket camera the peg moves the way you push the stick. The peg camera rides on the peg, so there the peg stays put and the socket moves the opposite way. *(Corrected 2026-12-07: this said the peg moves the same way in both views.)*
     - The cameras sit off the plane, so a grasp angle (a turn about $y$, inside the plane) never puts a part in front of its own camera. Closer to the plane, at 7 cm, the camera's own finger filled a third of the image; with a $70^\circ$ view, a peg held at $60^\circ$ put the socket outside the peg camera's frame.
     - The controller does not use the images. They are for the operator only, like the GUI view. In a user study, keep them the same in every condition.
     - **Cost (measured in the GUI the same day).** A scripted 12.9 s trial took 54.6 s of wall time with the cameras at first, against 36.1 s without. Shadows in the main view were the larger cost: with them off, 25.7 s without the cameras and 37.2 s with them. The images are now 320 × 240, at about 7 frames a second (39.4 s); a lower share of rendering time saved little.
     - **Layout (later on 2026-12-06, your request).** The two images are stacked, the socket camera on top. At the start the PyBullet window and the camera window are placed to fill the screen, the 3D view on the left and the cameras in a full-height column on the right (`scripts/window_layout.py`, Windows only). Each frame is scaled to the window, which costs a little: 37 ms per frame and about 5 frames a second in a scripted run at full height.
+
+15. **Changes after the first user trials (your notes, 2026-12-08).** Details are in `README.md`, section 4.
+    - **Views:** the main camera is closer and looks further down, has no text, and shadows are back on. The hole is drawn with shading that gets darker with depth. The peg hand's camera now always points at the socket hand. The socket hand's camera is replaced by a top view in the middle plane between the hands. Item 14 describes the older cameras.
+    - **Top view:** its direction is (line from A to B) $\times$ world $x$. After the button that is the plane's normal $\hat y_A$ at every start tilt, so in-plane offsets and angles appear undistorted.
+    - **Axis lines** through the tools are optional and off by default, because they give away the in-plane angles that only the operator is meant to judge (4).
+    - **Sticks:** in full teleop, L2/R2 turn a hand in place about the world axes: $R_d \leftarrow \exp([\omega]_\times \Delta t)\, R_d$. Stick up/down turns about $z$, left/right about $x$, the buttons about $y$. In shared mode the turn is on the right stick's up/down.
+    - **Start cases:** tilts up to 45°, socket up to 15° and peg up to 30° by default; the older ranges with `--hard`. The 120 s limit is unchanged.
+
+---
+
+## 11. Teleoperation modes and gamepad mapping (added 2026-12-07)
+
+This section describes the code as it is (`run_teleop.py`, `scripts/teleop.py`, `scripts/session.py`).
+
+### 11.1 Two modes, one gamepad
+
+| | **Shared** (default) | **Full teleop** (baseline) |
+|---|---|---|
+| Controller | Lee's relative impedance with TDE + IVF, plus our shared-control layer | one Cartesian impedance controller per arm (400 N/m, 20 N m/rad), the Phase 3 controller |
+| What you command | 3 DOF: where the peg is inside the common plane, and its angle in it | 12 DOF: position and orientation of both hands |
+| What the robot does by itself | makes the pad planes coincide and keeps them so (C1, C2 of 4.2); keeps the pair centred | holds each hand at your last target |
+| Frame of your commands | the socket hand's frame | world axes, for moving and for turning |
+
+**Options** switches between the two at any time, without a jump: the new controller starts from where the hands are.
+
+![The two modes and the states of the shared mode, with the button that causes each transition](figures/explainer-modes.png)
+
+### 11.2 Shared mode, step by step
+
+1. **START.** Both hands hold where they are.
+2. **Square: PLANES.** The robot turns and moves both hands until the pad planes coincide, 0.3 m apart (5.5, 10.11). It takes 3.5 to 15 s, and the sticks do nothing.
+3. **ALIGN.** You line the peg up with the hole using the sticks. The robot holds the other 3 DOF.
+4. **Circle: INSERT.** The insertion axis $n$ is frozen (4.5). Sideways motion and turning are scaled to 20 %, the push along $n$ is capped at about 5 N, and the controller is softer along $n$.
+5. **Circle** again returns to ALIGN. **Square** in ALIGN runs the button move again.
+
+Use INSERT for the push. If you push the peg in from ALIGN there is no 5 N cap, and in the informal tries this gave large contact forces and lost grasps.
+
+### 11.3 Gamepad mapping
+
+"Up", "down", "left" and "right" are stick directions. Button numbers are pygame's PS4 layout (confirm on your pad with `pixi run pad-test`).
+
+| Input (number) | Shared mode | Full teleop |
+|---|---|---|
+| Options (6) | switch to full teleop | switch to shared (back to START) |
+| Square (2) | coincide: START or ALIGN to PLANES | nothing |
+| Circle (1) | insert aid on / off | nothing |
+| Left stick up / down | peg along the socket hand's $x$ (away from / toward the camera) | left hand forward / back (world $x$) |
+| Left stick right / left | peg away from / toward the socket (the socket hand's $z$) | left hand right / left (world $y$) |
+| Right stick right / left | nothing | right hand right / left (world $y$) |
+| Right stick up / down | turn the peg about the plane's normal $\mp\hat y_A$ | right hand forward / back (world $x$) |
+| D-pad up / down (11, 12) | nothing | left hand up / down |
+| Triangle / Cross (3, 0) | nothing | right hand up / down |
+| L2 held | nothing | the left hand's three inputs turn it instead of moving it |
+| R2 held | nothing | the right hand's three inputs turn it instead of moving it |
+
+**Turning in full teleop** (trigger held). The same three inputs turn the hand in place about the **world** axes (its own axes until 2026-12-08). Directions are for hands that face each other:
+
+| Input of that hand | Rotation |
+|---|---|
+| stick up / down | about world $z$: up moves the fingertips away from you (left hand $+z$, right hand $-z$) |
+| stick right / left | about world $x$: right turns the hand clockwise in the main view ($+x$) |
+| D-pad up / down (left), Triangle / Cross (right) | about world $y$: up / Triangle tips the hand's upper side away from you ($+y$) |
+
+In shared mode, pushing the right stick up moves the peg's tip up in the top view, at every start tilt (changed from left/right on 2026-12-08). The rotation directions have not yet been tried on the real pad.
+
+### 11.4 How a stick becomes a motion
+
+The sticks set **velocities**, not positions (G4, 3.2). A deflection below 0.08 counts as zero. The target is never allowed to run far ahead of the hand, so holding the stick against an obstacle cannot build up a large force (3.5).
+
+| | Shared | Full teleop |
+|---|---|---|
+| Speed at full stick (20% slower since 2026-12-08) | 0.08 m/s, 0.32 rad/s | 0.08 m/s, 0.4 rad/s |
+| Largest lead of the target | 5 cm, 0.2 rad (INSERT: 2 cm along $n$) | 5 cm, 0.3 rad |
+
+### 11.5 What you see and feel
+
+- **Rumble:** starts at 0.5 N of contact force and is at full strength at 10 N. In shared mode it follows the force along the insertion axis; in full teleop, the whole peg–socket contact force.
+- **Screen:** the main 3D view has no text. The camera window has the peg hand's camera on top, which always points at the hole, and the top view below, with the mode and state at the bottom (10.15). After the button, the left stick moves the peg up/down and left/right in the top view.
+- **Trial end:** success (peg 30 mm into the socket), a lost grasp, the time limit, Ctrl+C or closing the main window.
+
+---
+
+## 12. The relative Jacobian in twist notation (added 2026-12-07)
+
+This section gets the $J_R$ of 2.3 a second way, from the two arms' space Jacobians and adjoints.
+
+**Order used here: rotations on top, translations on the bottom**, $[\omega;\, v]$. Section 2.3 and the code use the opposite order. The content is the same, with the two block rows swapped.
+
+**The steps, in short.** The controller tracks the position of B's hand as seen from A, $p_R = R_A^\top r$ with $r = p_B - p_A$. So $J_R$ has to return $[\omega_R;\, \dot p_R]$.
+
+1. Each arm's space Jacobian gives the twist of its hand wrt the world, expressed in the world ($W$): $J_{sA}\dot q_A$ and $J_{sB}\dot q_B$.
+2. Subtracting them, $[-J_{sA}\;\; J_{sB}]\,\dot q$, gives the twist of b wrt a, expressed in the world.
+3. **Change of frame:** $\mathrm{Ad}_{aW}$ expresses that twist in a. Its angular part is already $\omega_R$, but its linear part $v$ is not yet $\dot p_R$ (12.1).
+4. **Move to B's hand:** $\dot p_R = v + \omega_R \times p_R$. This keeps A's axes and puts the origin at B's hand.
+
+### 12.1 What a twist is, and why a rotation shows up in the linear part
+
+**Because $\omega$ doesn't say where the rotation axis is.** It only gives the axis direction and the speed. The location has to be stored somewhere, and a twist stores it in $v$.
+
+A twist is six numbers, $(\omega, v)$, that give the velocity of *every* point of a rigid body at one instant. A point at position $x$ moves with
+
+$$
+v + \omega \times x .
+$$
+
+Put $x = 0$ and you get $v$. So $v$ is the velocity of the body (imagined extended) at the frame's origin.
+
+**Where the linear part comes from.** Suppose the body only rotates, about an axis through a point $c$. Each point moves with
+
+$$
+\omega \times (x - c) = \underbrace{\omega \times x}_{\text{rotation about the origin}} + \underbrace{(-\omega \times c)}_{\text{same for every point}} .
+$$
+
+The second term is the same for every point, so it looks like a translation. That is $v$. In words: **a rotation about an axis away from the origin equals a rotation about the origin plus a translation.** If the axis passes through the origin, $v = 0$.
+
+A door is the everyday version. It only rotates, but a handle 0.8 m from the hinge moves at 0.8 m/s when the door turns at 1 rad/s.
+
+**Example, in frame a.** A is still. B's hand is at $c = (0.3, 0, 0)$ m and spins in place about $z$ at 1 rad/s:
+
+$$
+\omega = (0, 0, 1), \qquad v = -\omega \times c = (0, -0.3, 0).
+$$
+
+- **At A's origin:** the velocity is $v$, so 0.3 m/s.
+- **At B's hand:** $v + \omega \times c = (0, -0.3, 0) + (0, 0.3, 0) = 0$. It isn't moving, as expected.
+
+You can also go backwards and find the axis from the twist: $\omega \times v / \|\omega\|^2 = (0.3, 0, 0)$, which is B's hand. So the $-0.3$ isn't an extra motion. It is how the twist says "the axis is 0.3 m away, at B".
+
+**In general** B's hand also moves, so the twist of b wrt a, expressed in a, has both parts in $v$:
+
+$$
+v = \underbrace{\dot p_R}_{\text{real motion of B's hand}} - \underbrace{\omega_R \times p_R}_{\text{the rotation, seen from A's origin}} .
+$$
+
+Adding $\omega_R \times p_R$ back leaves $\dot p_R$. That is what moving the frame to B's hand does.
+
+### 12.2 Steps 3 and 4 as one matrix
+
+Each step is a 6×6 matrix acting on $[\omega;\, v]$, so doing one after the other means multiplying them.
+
+**Step 3, world to a.** The usual adjoint, with $R_A^\top$ and A's position $p_A$:
+
+$$
+\mathrm{Ad}_{aW} = \begin{bmatrix} R_A^\top & 0 \\ -R_A^\top [p_A]_\times & R_A^\top \end{bmatrix}.
+$$
+
+**Step 4, read at B's hand.** $\omega$ stays the same, and $\omega \times p_R = -[p_R]_\times\, \omega$, so
+
+$$
+S = \begin{bmatrix} I & 0 \\ -[p_R]_\times & I \end{bmatrix}.
+$$
+
+**Multiply them.** Step 3 acts first, so it goes on the right:
+
+$$
+S\, \mathrm{Ad}_{aW} = \begin{bmatrix} R_A^\top & 0 \\ -[p_R]_\times R_A^\top - R_A^\top [p_A]_\times & R_A^\top \end{bmatrix}.
+$$
+
+**Simplify the bottom-left block.** Since $p_R = R_A^\top r$, the rotation can be pulled to the front: $[p_R]_\times R_A^\top = R_A^\top [r]_\times$. Then, because $r + p_A = p_B$,
+
+$$
+-R_A^\top [r]_\times - R_A^\top [p_A]_\times = -R_A^\top [r + p_A]_\times = -R_A^\top [p_B]_\times ,
+$$
+
+which gives
+
+$$
+S\, \mathrm{Ad}_{aW} = \begin{bmatrix} R_A^\top & 0 \\ -R_A^\top [p_B]_\times & R_A^\top \end{bmatrix}.
+$$
+
+**What happened.** Step 3 moves the reading point from the world origin to A (by $p_A$), and step 4 moves it from A to B (by $r$). Together that is a move from the world origin straight to B (by $p_B$). **A's position cancels, and only A's rotation is left.**
+
+**Check against 2.3.** In terms of the hand Jacobians PyBullet gives, $J_s = [J_\omega;\; J_v + [p]_\times J_\omega]$. The linear rows become
+
+$$
+\begin{aligned}
+\text{B:}\quad & -R_A^\top [p_B]_\times J_{\omega B} + R_A^\top \left(J_{vB} + [p_B]_\times J_{\omega B}\right) = R_A^\top J_{vB}, \\
+\text{A:}\quad & R_A^\top [p_B]_\times J_{\omega A} - R_A^\top \left(J_{vA} + [p_A]_\times J_{\omega A}\right) = R_A^\top \left(-J_{vA} + [r]_\times J_{\omega A}\right),
+\end{aligned}
+$$
+
+so the full result is the $J_R$ of 2.3, with rotations on top:
+
+$$
+J_R = \begin{bmatrix} -R_A^\top J_{\omega A} & R_A^\top J_{\omega B} \\ R_A^\top \left(-J_{vA} + [r]_\times J_{\omega A}\right) & R_A^\top J_{vB} \end{bmatrix}.
+$$
+
+### 12.3 $S$ is also an adjoint
+
+$S$ is the adjoint from a to c, where **c is the frame with A's axes and its origin at B's hand**. The general form, for $T = (R, p)$, is
+
+$$
+\mathrm{Ad}_T = \begin{bmatrix} R & 0 \\ [p]_\times R & R \end{bmatrix}.
+$$
+
+Going from a to c needs no rotation, because the axes are the same, so $R = I$. The position $p$ is where a's origin is as seen from c. From B's hand, A's hand is at $-p_R$, so $p = -p_R$:
+
+$$
+\mathrm{Ad}_{ca} = \begin{bmatrix} I & 0 \\ -[p_R]_\times & I \end{bmatrix} = S .
+$$
+
+So $S$ is the adjoint of a **pure translation**, and the minus sign comes from looking back from B to A.
+
+That is also why the two steps combine into one matrix: adjoints chain like transforms do, $\mathrm{Ad}_{ca}\, \mathrm{Ad}_{aW} = \mathrm{Ad}_{cW}$. The whole construction is one change of frame, from the world to c:
+
+$$
+J_R = \mathrm{Ad}_{cW}\, [-J_{sA}\;\; J_{sB}] .
+$$

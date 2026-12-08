@@ -2,10 +2,10 @@
 
 Checks:
   1. right stick up for 1 s moves the right hand about PAD_SPEED * 1 s along world x, nothing else;
-  2. R2 + right stick up for 1 s turns the right hand about its OWN x axis by about TURN_SPEED * 1 s;
+  2. R2 + right stick up for 1 s turns the right hand in place about WORLD -z by about TURN_SPEED * 1 s;
   3. the coincide and insert buttons change nothing in full teleop (mode, state and hand targets unchanged);
   4. Options switches to shared and back; across each switch neither hand jumps (< 2 mm) and no torque saturates;
-  5. L2 + D-pad up for 1 s turns the left hand about its own z;
+  5. L2 + left stick left for 1 s turns the left hand in place about world -x;
   6. the hand that is not commanded stays put.
 Run from code/:  pixi run python checks/full_teleop_check.py [--tilts L R]
 """
@@ -59,9 +59,9 @@ d = b[3] - a[3]
 check("1 right hand forward", abs(d[0] - PAD_SPEED * 1.0) < 0.01 and np.linalg.norm(d[1:]) < 0.005,
       f"moved {np.round(d * 1000, 1)} mm (expected {PAD_SPEED * 1000:.0f} along x)")
 a, b = at(1.6), at(2.8)
-rot = log_so3(a[4].T @ b[4])                                       # rotation in the hand's own frame
-check("2 R2: right hand turns about its own x", abs(np.linalg.norm(rot) - TURN_SPEED) < 0.05 and abs(rot[0]) / np.linalg.norm(rot) > 0.98,
-      f"turned {np.degrees(np.linalg.norm(rot)):.1f} deg about own axis {np.round(rot / np.linalg.norm(rot), 3)}, "
+rot = log_so3(b[4] @ a[4].T)                                       # rotation in world axes
+check("2 R2: right hand turns about world -z", abs(np.linalg.norm(rot) - TURN_SPEED) < 0.05 and -rot[2] / np.linalg.norm(rot) > 0.98,
+      f"turned {np.degrees(np.linalg.norm(rot)):.1f} deg about world axis {np.round(rot / np.linalg.norm(rot), 3)}, "
       f"position moved {np.linalg.norm(b[3] - a[3]) * 1000:.1f} mm")
 a, b = at(2.75), at(3.25)
 check("3 coincide/insert ignored in full", b[5] == FULL and b[6] == START and ses.ignored_presses == 2 and np.abs(b[8] - a[8]).max() < 1e-9,
@@ -75,9 +75,9 @@ for t_sw, want in ((3.3, SHARED), (4.3, FULL)):
     check(f"4 switch to {want} at {t_sw} s", win[-1][5] == want and jump < 2e-3 and sat < 0.99,
           f"mode {win[-1][5]}{' (' + win[-1][6] + ')' if win[-1][5] == SHARED else ''}, largest hand motion in 0.5 s {jump * 1000:.2f} mm, peak torque {sat:.2f} of limit")
 a, b = at(5.4), at(6.6)
-rot = log_so3(a[2].T @ b[2])
-check("5 L2: left hand turns about its own z", abs(np.linalg.norm(rot) - TURN_SPEED) < 0.05 and abs(rot[2]) / np.linalg.norm(rot) > 0.98,
-      f"turned {np.degrees(np.linalg.norm(rot)):.1f} deg about own axis {np.round(rot / np.linalg.norm(rot), 3)}")
+rot = log_so3(b[2] @ a[2].T)
+check("5 L2: left hand turns about world -x", abs(np.linalg.norm(rot) - TURN_SPEED) < 0.05 and -rot[0] / np.linalg.norm(rot) > 0.98,
+      f"turned {np.degrees(np.linalg.norm(rot)):.1f} deg about world axis {np.round(rot / np.linalg.norm(rot), 3)}")
 a, b = at(0.3), at(5.3)
 check("6 left hand still while only the right is driven", np.linalg.norm(b[1] - a[1]) < 2e-3 and np.linalg.norm(log_so3(a[2].T @ b[2])) < np.radians(0.5),
       f"left hand moved {np.linalg.norm(b[1] - a[1]) * 1000:.2f} mm, turned {np.degrees(np.linalg.norm(log_so3(a[2].T @ b[2]))):.2f} deg")

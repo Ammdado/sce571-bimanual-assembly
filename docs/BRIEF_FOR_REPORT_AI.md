@@ -159,15 +159,15 @@ Taken from the paper; Tables II and III and the result numbers were checked agai
   - The Phase 3 pilot used a single step over 12 N, so "grasp lost" means different things in the two phases. `--grasp-rule instant` restores the old rule.
 - **End effector:** `panda_grasptarget`, the point between the fingertips. The fingers close along EE $y$, so a held part's axis lies in the EE $x$–$z$ plane (the "pad plane"), whose normal is EE $y$.
 - **Start conditions** (`run_teleop.py`):
-  - each hand is tilted about world $x$ (the camera axis) by −90, −45, 0, 45 or 90°: 25 pairs, random by default (`--tilts`);
-  - optionally a grasp angle about EE $y$ (`--grasp-angle random`): socket −30..30° and peg −60..60°, in 15° steps. The controller never reads it; only the operator can see it;
+  - each hand is tilted about world $x$ (the camera axis). All 25 pairs of −90, −45, 0, 45, 90° were tested; since 2026-12-08 random cases use −45, 0, 45 (never both 0), and `--hard` uses the full set;
+  - optionally a grasp angle about EE $y$ (`--grasp-angle random`, on by default in study runs): socket −15..15° and peg −30..30°, in 15° steps (with `--hard`: 30° and 60°). The controller never reads it; only the operator can see it;
   - both arms settle for 1 s before the clock starts.
 - **Success:** the peg tip is inside the hole and at least 30 mm below the rim, with both grasps still attached, within the time limit (120 s in `run_teleop.py`; the Phase 3 pilot used 60 s).
 - **Failure:** a lost grasp, or the time limit.
 - **Other endings:** Ctrl+C is logged as "stopped" and closing the window as "ended early". To reset, run the script again: it rebuilds the same scene.
 - **What the operator sees:**
   - the PyBullet window, from behind the robots looking down: distance 1.0 m, yaw −90°, pitch −53.2°, target (0.40, 0, 0.77);
-  - since 2026-12-06, a second window with a camera on each hand (Section 5.9).
+  - a second window with the peg hand's camera and a top view (Section 5.9).
 
 ---
 
@@ -191,7 +191,7 @@ flowchart LR
   SIM -->|contact points to f_R| LEE
   SIM -->|contact force| RUM[Rumble]
   RUM --> PAD
-  SIM -->|main view + two hand cameras| OP
+  SIM -->|main view + peg hand camera + top view| OP
 ```
 
 Both controllers record the joint speeds and applied torques at every step, so TDE has a valid history when the operator switches to shared mode.
@@ -277,8 +277,8 @@ $$
 - **Where 0.3 m and (0.35, 0, 1.15) m come from:** a reach search over centres and distances at every tilt (explainer 7.2). 0.3 m is reachable at every tilt with at least 8 cm table clearance and 10 cm between the arms; 0.8 m fails at 90°.
 
 **Operator reference (ALIGN):**
-- **Left stick:** in-plane translation of B relative to A, up to 0.10 m/s. Up/down is along A's $x$, left/right along A's approach axis $z$. The axes are taken as they were when ALIGN began (frame A1), so they stay fixed on screen.
-- **Right stick:** rotation about the plane normal, up to 0.4 rad/s. The turn is shared: B turns half and A turns half the other way (`TURN_SHARE_A` = 0.5). This keeps the forearms inside their joint ranges at 90° turns (explainer 10.13).
+- **Left stick:** in-plane translation of B relative to A, up to 0.08 m/s (0.10 until 2026-12-08). Up/down is along A's $x$, left/right along A's approach axis $z$. The axes are taken as they were when ALIGN began (frame A1), so they stay fixed on screen.
+- **Right stick up/down:** rotation about the plane normal, up to 0.32 rad/s (0.4 until 2026-12-08). The turn is shared: B turns half and A turns half the other way (`TURN_SHARE_A` = 0.5). This keeps the forearms inside their joint ranges at 90° turns (explainer 10.13).
 - **Reference:** velocity feedforward is included, and the reference may lead the hand by at most 5 cm and 0.2 rad (anti-windup).
 
 **Insertion fixture (INSERT, explainer 4.5, 10.9):**
@@ -300,7 +300,7 @@ $$
 
 - **Gains:** $K_p$ = 400 N/m, $D_p$ = 40 N s/m, $k_R$ = 20 N m/rad, $D_R$ = 2 N m s/rad, joint damping $B$ = 0.5 N m s/rad; clipped to the torque limits.
 - **Held-part weight:** $g_{tool}$ compensates it by moving the Jacobian to the part's centre of mass. Without it, the left hand sagged 7.36 mm.
-- **Pad:** each hand's pose target is driven by rates in world axes, up to 0.1 m/s. Holding L2 or R2 turns that hand's inputs into rotations about its own axes, at 0.5 rad/s. The target may lead the hand by at most 5 cm and 0.3 rad.
+- **Pad:** each hand's pose target is driven by rates in world axes, up to 0.08 m/s (0.1 until 2026-12-08). Holding L2 or R2 turns that hand's inputs into rotations in place about the world axes (the hand's own axes until 2026-12-08), at 0.4 rad/s (was 0.5). The target may lead the hand by at most 5 cm and 0.3 rad.
 
 ### 5.7 Switching (`run_teleop.py`, `scripts/session.py`)
 - **Options** switches between shared and full at any time.
@@ -320,22 +320,21 @@ Button numbers follow pygame's PS4 layout. **They have not yet been confirmed on
 | Circle (1) | insert on / off: ALIGN ↔ INSERT | nothing |
 | Left stick | peg hand in the common plane, relative to the socket hand | left hand along world $x$, $y$ |
 | D-pad up/down (11, 12) | — | left hand along world $z$ |
-| Right stick left/right | turn the peg relative to the socket about the plane normal (both hands turn, half each) | right hand along world $x$, $y$ |
+| Right stick | up/down: turn the peg relative to the socket about the plane normal (both hands turn, half each) | right hand along world $x$, $y$ |
 | Triangle / Cross (3, 0) | — | right hand along world $z$ |
-| Hold L2 / R2 (axes 4, 5) | — | that hand's inputs rotate it about its own $x$, $y$, $z$ |
+| Hold L2 / R2 (axes 4, 5) | — | that hand's inputs turn it in place: stick up/down about world $z$, left/right about $x$, buttons about $y$ |
 | Rumble | $\lvert f_R\cdot n\rvert$ | contact force magnitude |
 
 There is no gripper command: the grasps are constraints, fixed for the whole trial. There is no clutch either. Mode switching is the Options button, and the coincide and insert buttons are the shared-control triggers.
 
-### 5.9 Hand cameras (added 2026-12-06; `scripts/hand_cameras.py`)
-- **Window:** with `--gui`, an OpenCV window shows one camera per hand, stacked (socket hand on top, peg hand below); `--no-cams` turns it off. On Windows the PyBullet window and the camera window are placed at the start to fill the screen: the 3D view on the left, the camera column on the right at full height (`scripts/window_layout.py`; screenshot `docs/figures/operator-screen.png`).
-- **Mount:** each camera is fixed to its hand's EE frame at $(0, \pm 0.14, 0)$ m, aimed at $(0, 0, 0.10)$ m, with an 80° vertical field of view and image up along EE $x$.
-- **View:** both cameras look at the common plane from the same side after the button. The left stick then moves the peg up/down and left/right in the socket camera's image.
-- **Not blocked:** the cameras sit off the pad plane, so a grasp angle never puts a part in front of its own camera.
-- **Frame rate:** each camera renders 320 × 240, scaled to the window. At most 15 frames/s, and fewer if rendering would take more than 20% of the wall time. In the GUI this came to about 7 frames/s in the small side-by-side window and about 5 frames/s (37 ms per frame) in the full-height column.
-- **Speed cost (2026-12-06, scripted 12.9 s trial, main-view shadows off):** 25.7 s of wall time without the cameras and 39.4 s with them. The GUI runs slower than real time either way: every PyBullet call goes through the window's thread, while headless a step takes 0.6–0.7 ms.
-- **Not used by the controller.** For the study, keep the camera window the same (on or off) in every condition.
-- **Figures:** `docs/figures/hand-cameras-ALIGN.png` and `docs/figures/hand-cameras-INSERT.png` (tilts (45°, −45°), grasp angles (15°, −30°); stacked views, the socket camera on top) and `docs/figures/operator-screen.png` (the whole screen during a scripted run).
+### 5.9 Views (changed 2026-12-08 after the first user trials; `scripts/hand_cameras.py`, `scripts/display.py`)
+- **Main view:** closer (hands 1.5 times as large) and looking further down, no text, shadows on. The hole is drawn with shading that gets darker with depth; this changes the drawing, not the physics.
+- **Peg hand camera:** on the peg hand, always turned to the socket hand, so it looks into the hole.
+- **Top view:** always in the middle plane between the hands. After the button it looks straight at the common plane at every start tilt. It replaces the socket hand's camera.
+- **Axis lines** through the tools (`--axis-lines`): off by default, since they show the in-plane angles that only the operator is meant to judge.
+- **Not used by the controller.** Keep the settings the same in every condition.
+- **Speed:** the windows run in their own process, and the trial gets its own processor core on Windows. On the laptop on battery: 1.25 times real time holding still, 1.85 in a full scripted trial. Plugged in: 1.41 in a full scripted trial.
+- **Figures:** `docs/figures/hand-cameras-ALIGN.png`, `-INSERT.png` and `operator-screen.png` show the older views of 6 December (one fixed camera per hand). Retake them before using them in the report.
 
 ### 5.10 Every adaptation from Lee 2014 (for the report's adaptation table)
 1. **Robots:** two 7-DOF Pandas (8 redundant DOF) instead of two 6-DOF arms. $L$ = 1 ms instead of 2 ms.
@@ -535,7 +534,7 @@ Caveats, all in the statement:
 | `socket_displacement_mm` | largest distance of the socket from its start. In shared mode this includes the button move (304.5 mm in one run at (90, −90)), so compare it only between trials with the same tilts |
 | `peg_drift_mm`, `socket_drift_mm` | largest slip of each part in its grasp |
 
-Not yet logged, and needed for a user study: participant ID, trial number, practice flag, condition order (Section 9).
+**User-study runs (added 2026-12-08)** do not go to this CSV. `run_teleop.py --participant N` writes them to `data/user-study/user_study.xlsx`, with participant number, condition, trial, practice flag and condition order. Its "Data dictionary" sheet explains every column. The study compares shared vs full teleop and uses new data only.
 
 ---
 
@@ -569,7 +568,7 @@ In rough order of importance for the remaining deliverables.
 9. **Confirm on the real pad and GUI:**
    - the button numbers (`python controller_test_ps5.py --duration 10`);
    - the stick and rotation directions;
-   - whether the camera views are worth their cost: the GUI trial runs at about half of real time without them and one third with them.
+   - how fast trials with a person run plugged in (a scripted one took 1.41 times real time).
 
    For the study, the time limit and the reported times are simulated time, so this slowness does not change the measures. It does change how the task feels, so keep it the same in every condition.
 10. **Slip check carried over from Phase 3.** The 12 N constraint-force rule misses single-axis overloads. The roadmap asked for a flag based on how far the part drifts in the hand; the drift columns in the CSV already measure that drift.
@@ -657,7 +656,8 @@ Built on v3, adding:
 | `scripts/controllers.py` | per-arm Cartesian impedance (the baseline) |
 | `scripts/teleop.py` | button constants, stick mappings, full-teleop rates with L2/R2, pose-target integrator |
 | `scripts/scene.py` | the scene, start tilts, grasp angles, start-pose IK |
-| `scripts/hand_cameras.py` | the two hand cameras and their window |
+| `scripts/hand_cameras.py` | the peg hand camera, the top view and their window |
+| `scripts/display.py` | the windows, in a process of their own |
 | `scripts/window_layout.py` | places the 3D view and the camera window to fill the screen (Windows only) |
 | `scripts/scripted_pad.py` | the scripted operator for headless tests (reads ground truth) |
 | `scripts/metrics.py` | success rule and per-trial measures, CSV logging |

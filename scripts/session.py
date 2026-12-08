@@ -25,7 +25,7 @@ START, PLANES, ALIGN, INSERT = "START", "PLANES", "ALIGN", "INSERT"
 
 
 class Session:
-    def __init__(self, robots, tools, dt, mode=SHARED, verbose=True):
+    def __init__(self, robots, tools, dt, mode=SHARED, verbose=True, lock_mode=False):
         self.robots, self.tools, self.dt, self.verbose = robots, tools, dt, verbose
         self.peg = p.getConstraintInfo(tools["right"])[2]
         self.socket = p.getConstraintInfo(tools["left"])[2]
@@ -33,6 +33,7 @@ class Session:
         self.edges = teleop.ButtonEdges()
         self.t = 0.0
         self.mode = mode
+        self.lock_mode = lock_mode                     # user study: Options does nothing, one controller per run
         self.state = START
         self.switches = 0
         self.ignored_presses = 0                       # coincide / insert presses made in full teleop
@@ -51,6 +52,9 @@ class Session:
 
     def label(self):
         return "FULL TELEOP (per-arm impedance)" if self.mode == FULL else f"SHARED (relative, Lee): {self.state}"
+
+    def state_now(self):
+        return FULL if self.mode == FULL else self.state
 
     def _event(self, text):
         self.events.append((round(self.t, 3), text))
@@ -105,7 +109,7 @@ class Session:
         sA, sB = s["left"], s["right"]
         pressed = self.edges.update(buttons) if buttons is not None else set()
 
-        if teleop.BTN_OPTIONS in pressed:
+        if teleop.BTN_OPTIONS in pressed and not self.lock_mode:
             self.switches += 1
             if self.mode == SHARED:
                 self.mode = FULL

@@ -14,6 +14,10 @@ PEG_GRASP_ANGLES = tuple(range(-60, 61, 15))   # the peg's angle theta, -60..60 
 # The in-plane turn the operator needs is theta_socket + theta_peg. Up to +-90 deg it passed at all 25 tilt pairs; at
 # -105 deg (e.g. socket -30, peg -75) one forearm (joint 5) reached its limit at 3-4 tilt pairs. So -60..60 here.
 
+# What run_teleop.py draws from by default since 2026-12-08: the first participants could not finish the cases above
+# within the 120 s limit. --hard draws from the full ranges.
+EASY_TILTS, EASY_GRASP_ANGLES, EASY_PEG_GRASP_ANGLES = (-45, 0, 45), (-15, 0, 15), (-30, -15, 0, 15, 30)
+
 
 def rot_x(deg):
     return R.from_euler("x", deg, degrees=True).as_matrix()
@@ -21,6 +25,42 @@ def rot_x(deg):
 
 def rot_y(deg):
     return R.from_euler("y", deg, degrees=True).as_matrix()
+
+
+def set_view():
+    """What the operator sees in the PyBullet window: no side panels or camera previews, shadows on, and the camera."""
+    for flag in (p.COV_ENABLE_GUI, p.COV_ENABLE_RGB_BUFFER_PREVIEW, p.COV_ENABLE_DEPTH_BUFFER_PREVIEW,
+                 p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW):
+        p.configureDebugVisualizer(flag, 0)
+    p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 1)      # on again 2026-12-08: operators could not see the hole
+    # Finer shadows: the map covers 4 m instead of 10 m, so one of its pixels is 0.5 mm instead of 2.4 mm.
+    p.configureDebugVisualizer(shadowMapResolution=8192, shadowMapWorldSize=4)
+    # From behind the robots, looking down on the hands. 2026-12-08 (user's request): 20 % closer, zoomed in another
+    # 20 % and tilted 10 % further down than the view of 2026-12-05 (target (0.40, 0, 0.77), distance 1.0, pitch
+    # -53.2). It now aims at the hands: at the old aim point the closer camera lost them at the top of the screen.
+    # The hands after the coincide button are 0.46 m from the camera (0.69 m before), so 1.5 times as large.
+    p.resetDebugVisualizerCamera(cameraDistance=0.52, cameraYaw=-90, cameraPitch=-58.5, cameraTargetPosition=[0.38, 0, 1.10])
+
+
+def load_display_scene(bases):
+    """The same objects for the display process (scripts/display.py): shown, never simulated.
+    bases: {"left"/"right": (position, quaternion)} of the arms. Returns (robots, peg, socket)."""
+    p.connect(p.GUI)
+    p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 0)
+    set_view()
+    p.setAdditionalSearchPath(pybullet_data.getDataPath())
+    p.loadURDF("plane.urdf")
+    p.loadURDF("table/table.urdf", [0.5, 0, 0], useFixedBase=True)
+    robots = {n: p.loadURDF("franka_panda/panda.urdf", *base, useFixedBase=True) for n, base in bases.items()}
+    peg = p.createMultiBody(0, -1, p.createVisualShape(p.GEOM_BOX, halfExtents=BOX_SIZE, rgbaColor=[1, 0, 0, 1]))
+    shades = hole_shading()
+    n = len(shades)
+    socket = p.createMultiBody(0, -1, socket_shapes()[1], linkMasses=[0] * n, linkCollisionShapeIndices=[-1] * n,
+                               linkVisualShapeIndices=shades, linkPositions=[[0, 0, 0]] * n, linkOrientations=[[0, 0, 0, 1]] * n,
+                               linkInertialFramePositions=[[0, 0, 0]] * n, linkInertialFrameOrientations=[[0, 0, 0, 1]] * n,
+                               linkParentIndices=[0] * n, linkJointTypes=[p.JOINT_FIXED] * n, linkJointAxis=[[0, 0, 1]] * n)
+    p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
+    return robots, peg, socket
 
 
 def build_scene(gui, tilts=(0.0, 0.0), grasp_angles=(0.0, 0.0)):
@@ -35,23 +75,13 @@ def build_scene(gui, tilts=(0.0, 0.0), grasp_angles=(0.0, 0.0)):
         # Don't draw while the scene is built: the start-pose IK resets the joints many times, which showed in the
         # window as the arms jumping around (2026-12-05). Drawing is switched back on at the end of this function.
         p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 0)
-        # No side panels or camera previews, only the 3D view (user's request, 2026-12-05).
-        for flag in (p.COV_ENABLE_GUI, p.COV_ENABLE_RGB_BUFFER_PREVIEW, p.COV_ENABLE_DEPTH_BUFFER_PREVIEW,
-                     p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW):
-            p.configureDebugVisualizer(flag, 0)
-        # No shadows: they slow every step in the GUI. A scripted 12.9 s trial took 36.1 s of wall time with them and
-        # 25.7 s without (54.6 s and 37.2 s with the hand cameras on), measured 2026-12-06.
-        p.configureDebugVisualizer(p.COV_ENABLE_SHADOWS, 0)
+        set_view()
     p.setAdditionalSearchPath(pybullet_data.getDataPath())   # folder with plane.urdf, table/, franka_panda/
     p.setGravity(0, 0, -9.81)
     p.setTimeStep(DT)
     p.loadURDF("plane.urdf")
     table = p.loadURDF("table/table.urdf", [0.5, 0, 0], useFixedBase=True)
     top = p.getAABB(table, -1)[1][2]           # tabletop height, about 0.626 m
-    if gui:     # from behind the robots, looking down on the table: the user's view of 2026-12-05 (their screenshot
-                # read target (0.40, 0, 0.77), distance 1.0, pitch -53.2, yaw -91.2; yaw rounded to -90 for symmetry)
-        p.resetDebugVisualizerCamera(cameraDistance=1.0, cameraYaw=-90, cameraPitch=-53.2,
-                                     cameraTargetPosition=[0.40, 0, 0.77])
     # Side by side on the back edge of the table, both facing +x. A tilt turns the hand in place about world x.
     arms = {
         "left": load_panda([0.0, 0.3, top + 0.02], ee_pose=[0.5, 0.2, top + 0.5],
@@ -215,6 +245,27 @@ def socket_shapes():
     col = p.createCollisionShapeArray([p.GEOM_BOX]*len(sizes), halfExtents=sizes, collisionFramePositions=locations)
     vis = p.createVisualShapeArray([p.GEOM_BOX]*len(sizes), halfExtents=sizes, visualFramePositions=locations, rgbaColors=[[0, 1, 0, 1]]*len(sizes))
     return col, vis
+
+
+HOLE_SHADES = 8           # display only: steps of shading down the inside of the hole
+
+
+def hole_shading():
+    """Display only (2026-12-08: operators could not see the hole). PyBullet lights the inside of the hole as brightly
+    as the outside, so this lines it with thin green strips that get darker towards the bottom, as in a real hole.
+    Returns one visual shape per shade. Nothing in the physics changes."""
+    t, w, h = 0.0002, HOLE_HALF_SIZE, WALL_HALF_HEIGHT / HOLE_SHADES
+    color = lambda depth: [0.0, 0.80 - 0.35 * depth, 0.0, 1.0]             # depth 0 at the opening, 1 at the bottom
+    shapes = [p.createVisualShape(p.GEOM_BOX, halfExtents=[w, w, t], rgbaColor=color(1.0), visualFramePosition=[0, 0, t])]
+    for i in range(HOLE_SHADES):
+        z = (2 * i + 1) * h
+        sizes, places = [], []
+        for s in (-1, 1):
+            sizes += [[t, w, h], [w, t, h]]
+            places += [[s * (w - t), 0, z], [0, s * (w - t), z]]
+        shapes.append(p.createVisualShapeArray([p.GEOM_BOX] * 4, halfExtents=sizes, visualFramePositions=places,
+                                               rgbaColors=[color(1 - (i + 0.5) / HOLE_SHADES)] * 4))
+    return shapes
 
 
 # attach an object to the end effector of the arm with a fixed constraint
