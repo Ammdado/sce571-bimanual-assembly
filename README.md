@@ -5,7 +5,7 @@ Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms 
 **Current state (work in progress, 2026-12-08).** The left Franka holds a square socket and the right Franka holds a square peg, both through force-limited grasp constraints.
 - **Phase 3** (`run_trial.py`): each arm runs its own Cartesian impedance controller, the baseline. Report in `reports/`: in 10 teleoperated pilot trials, 6 succeeded and 4 lost a grasp.
 - **Phase 4** (`run_teleop.py`, section 4 below): Lee, Chang and Jamisola's (2014) relative impedance controller with TDE and IVF, plus our shared-control layer, and the baseline as a "full teleop" mode. The Options button switches between them; a second window shows the peg hand's camera and a top view.
-- **User study** (shared vs full teleop): `run_teleop.py --participant N` saves every run to an Excel file (section 4, "User study runs").
+- **User study** (shared vs full teleop), 8 December, 14 participants: 11 finished with shared and 2 with full. Read the limitations with it: [statistics](reports/user-study/SCE571_User_Study_Statistics.pdf), data in `data/user-study/`. How to run one: section 4, "User study runs".
 - **Replication:** Lee et al.'s impedance test, repeated in our scene. What was reproduced, with the numbers, and what differs: [docs/REPLICATION_STATEMENT.md](docs/REPLICATION_STATEMENT.md).
 - **For the reports and the slides:** start with [docs/BRIEF_FOR_REPORT_AI.md](docs/BRIEF_FOR_REPORT_AI.md). It covers the design, the problems we hit, the results so far and what is still missing. The derivations are in [docs/shared-control-explainer.md](docs/shared-control-explainer.md).
 
@@ -38,8 +38,8 @@ Scenario 6, "one arm holds, the other inserts": two simulated Franka Panda arms 
 | `scripts/scripted_pad.py` | A fake gamepad for headless tests; its "operator" reads the true poses |
 | `checks/` | Verification scripts: Jacobian, contact wrench, button move at all 25 start pairs, full teleop, hand-camera views, reach, the replication experiment |
 | `docs/` | The brief for the reports, the design notes, the references (BibTeX) and figures |
-| `data/` | Logged trials worth keeping. `informal_gamepad_tries_2026-12-05.csv`: one member's informal tries while the code was changing (not study data). `replication/`: the runs of the replication experiment |
-| `reports/` | Our reports (Phase 2, Phase 3) |
+| `data/` | Logged trials worth keeping. `informal_gamepad_tries_2026-12-05.csv`: one member's informal tries while the code was changing (not study data). `replication/`: the runs of the replication experiment. `user-study/`: the user study (participant numbers only) |
+| `reports/` | Our reports (Phase 2, Phase 3). `user-study/`: the study's statistics, the Excel export and the script that builds them (needs pandas, scipy, openpyxl, matplotlib and xelatex, not in the course environment) |
 
 ## 1. Set up the environment (conda)
 
@@ -186,6 +186,7 @@ python run_teleop.py --gui --pad --participant 1 --mode shared --practice   # pr
 python run_teleop.py --gui --pad --participant 1 --mode shared              # recorded run; repeat the line for the next one
 python run_teleop.py --gui --pad --participant 1 --mode full
 ```
+- **Trying things out?** Add `--study-dir test-study` so your runs don't mix with the 14 participants already there.
 - **Where it goes:** `data/user-study/user_study.xlsx`, updated after every run. The "Data dictionary" sheet explains every column.
 - **Backup:** each run is also a JSON file in `data/user-study/runs/`, and the workbook is rebuilt from those. Don't type into the workbook; work in a copy. To merge two computers, copy the JSON files into one folder.
 - **Start cases** depend only on the run number, so both modes and all participants get the same ones.
@@ -245,7 +246,6 @@ The PyBullet Quickstart Guide (in the course package, `doc/`) documents every `p
 - Two trials at once share one processor core on Windows and both slow down. Run one at a time.
 - **`run_teleop.py`, open points:**
   - The button numbers have not been confirmed on our pad.
-  - The new stick directions and speeds have been checked with scripts, not yet on the real pad.
   - The camera and screen figures in `docs/figures/` show the older views of 6 December.
   - In informal tries, operators pushed the peg in from ALIGN without the insert aid, with contact forces up to about 105 N and many lost grasps. See the brief, section 9.
 - The release message says "Peg slipped!" for the socket too.

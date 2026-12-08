@@ -1,6 +1,6 @@
 # SCE571 Group 4, scenario 6: project brief for writing the reports and the presentation
 
-Last updated 2026-12-07. Team repo: `Ammdado/sce571-bimanual-assembly` (private). File paths below are relative to the repo root.
+Last updated 2026-12-08. Team repo: `Ammdado/sce571-bimanual-assembly` (private). File paths below are relative to the repo root.
 
 This brief covers the whole project:
 - the course requirements;
@@ -33,13 +33,13 @@ Use it to write report v3 (Phase 4), report v4 (Phase 5) and the final presentat
 
 SCE571 Robot Dynamics and Control, KFUPM, first semester 2026/2027, instructor Dr. Ramy Rashad. The course asks each team to reproduce a published teleoperation control architecture on the provided PyBullet Franka simulation, driven by a PS5 DualSense controller, then evaluate it with controlled experiments and a user study. We use a PS4 DualShock 4, which the course's gamepad code also reads, and the same rumble interface.
 
-| Phase | Deliverable | Course week | Weight | Our status (2026-12-06) |
+| Phase | Deliverable | Course week | Weight | Our status (2026-12-08) |
 |---|---|---|---|---|
 | 1 | Team and scenario selection | 5 | 0% | done: scenario 6 |
 | 2 | Report v1: literature review | 7 | 5% | revised report sent to the instructor on 3 Nov 2026 (`reports/SCE571_Phase2_Report_Scenario6.pdf`) |
 | 3 | Report v2: scenario, baseline, pilot | 9 | 5% | package built 7 Nov (`reports/SCE571_Group4_Phase3_Report.pdf`). The repo README (7 Nov) says it was submitted, but the project notes still list the upload as open: confirm with the team |
 | 4 | Report v3: controller design and validation | 13 | 10% | controller implemented and tested 5–6 Dec; replication experiment and statement done 6 Dec; report not written |
-| 5 | Report v4 + presentation: user study | 17 | 5% | not started |
+| 5 | Report v4 + presentation: user study | 17 | 5% | study run on 8 Dec with 14 participants (Section 7.6); questionnaire answers not in the repo; report not written |
 
 **Bonus (2.5%).** For work that "extends the literature-based project in a meaningful and testable way", for example by introducing shared autonomy. It "must be clearly distinguished from the reproduced method and supported by an experiment against the replication and baseline."
 
@@ -506,6 +506,27 @@ Caveats, all in the statement:
 - there is no writing in contact;
 - Lee's eq. 17 sign, and $B$ = 700 vs 710 for set 2.
 
+### 7.6 User study (2026-12-08; data in `data/user-study/`, statistics in `reports/user-study/SCE571_User_Study_Statistics.pdf`)
+Shared control vs full teleop, within-subject: 14 participants, one counted run per mode, 120 s limit (simulated time). Everyone had the same start case: tilts (45°, 0°), socket at 15° and peg at −30° in the fingers.
+
+| | Shared | Full teleop |
+|---|---|---|
+| Finished | 11 of 14 | 2 of 14 |
+| Peg touched the socket | 14 of 14 | 7 of 14 |
+| Lost a grasp | 0 | 0 |
+| Peg path, median | 1025 mm | 1657 mm |
+| Clock time / simulated time, median | 1.35 | 1.10 |
+
+- **Success:** 9 finished only with shared, 2 with both, 3 with neither, none only with full (exact McNemar test, p = 0.004).
+- **Time to finish with shared** (11 runs): median 74.2 s, range 31.6 to 108.6 s. Two full runs are too few for a mean; both of those people were faster with shared.
+- **Contact force:** the peak was 109 N in one shared run (P08) and at most 33 N in the other shared runs.
+
+Limitations the report must state:
+- **The simulation ran slower in shared**, so the 120 s limit was about 163 s on the clock there and 132 s in full. With each person's own full-run clock time as the limit, it is 7 of 14 against 2 of 14 (p = 0.06).
+- There was one start case and one run per mode. The course asks for repeated trials where feasible.
+- Shared came first for 6 participants and full for 8.
+- The gamepad tries before the counted runs were not saved under a participant number.
+
 ---
 
 ## 8. Logged data: the trial CSV (data dictionary)
@@ -543,34 +564,30 @@ Caveats, all in the statement:
 In rough order of importance for the remaining deliverables.
 
 1. **Replication experiment: done 2026-12-06** (Section 7.5, statement in `docs/REPLICATION_STATEMENT.md`). Still open: a version with measurement noise or a filtered $f_R$, if the team wants to show the effect of sensor error.
-2. **Baseline comparison under matched conditions.** Shared vs full teleop at the same tilt and grasp-angle cases, with plots and tables. Full teleop has no scripted operator, so this needs people. The user-study trials can serve as this data.
+2. **Baseline comparison under matched conditions.** Shared vs full teleop at the same tilt and grasp-angle cases, with plots and tables. Full teleop has no scripted operator, so this needs people. The user study (Section 7.6) covers one start case; the course asks for more than one initial condition.
 3. **Ablations.** Start conditions are covered by the sweeps in Section 7.3, but nothing is plotted. Candidates the course lists:
    - IVF off ($\Gamma = 0$);
    - $f_R$ removed from the law;
    - rumble off;
    - the shared-control assistance removed, which is full teleop.
 4. **Demo video:** one success, and one representative failure such as a lost grasp. Not recorded.
-5. **Contact force in ALIGN.** The informal tries (Section 7.4) show operators pushing in from ALIGN without the insert button, with peaks up to 105 N and many lost grasps. Options, to decide before the study:
+5. **Contact force in ALIGN.** The informal tries (Section 7.4) show operators pushing in from ALIGN without the insert button, with peaks up to 105 N and many lost grasps. The study was run without a change here. Options:
    - cap the force in ALIGN too;
    - switch to INSERT automatically at first contact;
    - warn through the rumble near the grasp limit.
 
    The scenario also asks for warnings when the supporting arm moves too much or loses its grasp. That is not implemented: the rumble encodes only the contact force.
-6. **User-study design.** Question, hypotheses, conditions, protocol, practice, counterbalancing, number of participants, questionnaire (NASA-TLX is in the bib).
+6. **User-study write-up.** The study is done (Section 7.6). Still to write: question, hypotheses, instructions, practice, and the questionnaire results (the team's Google Form; NASA-TLX is in the bib).
    - The Phase 2 plan, decided 30 Oct, was the scenario's suggestion: stiff vs compliant supporting arm, with per-arm impedance in both conditions. **The compliant (soft) holder is not implemented.**
-   - The current code supports **shared control vs full teleop** instead.
-   - The team must choose, and the report must explain the choice.
-7. **Study logging and analysis.** Missing:
-   - participant ID, trial number, practice flag and condition-order columns;
-   - an anonymized export;
-   - an analysis script (success rate, completion times with confidence intervals, paired tests).
+   - The team ran **shared control vs full teleop** instead. The report must explain the change.
+7. **Study logging and analysis: done 2026-12-08** (`scripts/study.py`, `reports/user-study/build_user_study.py`). Participants are numbers only.
 8. **Bonus claim.** The course requires an experiment against both the replication and the baseline. **No mode drives Lee's controller from the pad without the shared-control layer** (the operator commanding all 6 relative DOF). Without such a mode, the effect of our layer cannot be separated from Lee's controller.
 9. **Confirm on the real pad and GUI:**
    - the button numbers (`python controller_test_ps5.py --duration 10`);
    - the stick and rotation directions;
    - how fast trials with a person run plugged in (a scripted one took 1.41 times real time).
 
-   For the study, the time limit and the reported times are simulated time, so this slowness does not change the measures. It does change how the task feels, so keep it the same in every condition.
+   In the study the simulation ran slower in shared than in full, which gave people more clock time in shared (Section 7.6).
 10. **Slip check carried over from Phase 3.** The 12 N constraint-force rule misses single-axis overloads. The roadmap asked for a flag based on how far the part drifts in the hand; the drift columns in the CSV already measure that drift.
 11. **Points the report must state:**
     - "grasp lost" now means 20 ms over 12 N, and the Phase 3 pilot used one step;
@@ -638,7 +655,7 @@ Built on v3, adding:
 - **To make:**
   - a state-machine diagram;
   - a 5×5 grid of the tilt-pair results;
-  - the baseline and study plots [after 9.2 and 9.6].
+  - the baseline plots [after 9.2]; the study has one figure, in its statistics PDF.
 
 ---
 
@@ -670,6 +687,8 @@ Built on v3, adding:
 | `data/replication/` | the replication experiment (Section 7.5): `summary.csv` (one row per run), 100 Hz traces, the run commands |
 | `docs/REPLICATION_STATEMENT.md` | the replication statement for report v3 |
 | `pilot_results.csv` | the Phase 3 pilot trials (the report used the first 10) |
+| `data/user-study/` | the user study (Section 7.6): `user_study.xlsx` and one JSON file per run |
+| `reports/user-study/` | the study's statistics (PDF), the Excel export and the script that builds both |
 | `reports/` | the Phase 2 and Phase 3 reports |
 | `README.md` | install (conda), run, controls, known issues |
 
